@@ -1,9 +1,9 @@
-import subprocess
-import tempfile
+import math
 from pathlib import Path
 from typing import Any
 
 import librosa
+import numpy as np
 import PIL.Image as PImage
 import torch
 
@@ -11,7 +11,12 @@ from mllm_tokens.adapters.base import MediaSource, ModelAdapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenReport, TokenSegment
 
+# Frame sampling of minicpmo-utils 1.0.6 ``get_video_frame_audio_segments``
+# (default decord path), which the model card uses for video chat: one frame
+# per second, or MAX_NUM_FRAMES frames spread uniformly over a 0.1 s grid when
+# the video is longer than MAX_NUM_FRAMES seconds.
 VIDEO_SAMPLE_FPS = 1.0
+MAX_NUM_FRAMES = 64
 
 
 class MiniCPMo45Adapter(ModelAdapter):
@@ -19,8 +24,12 @@ class MiniCPMo45Adapter(ModelAdapter):
         "Images are processed with max_slice_nums=1 (a single slice per "
         "image); the model's default slicing of high-resolution images can "
         "produce more tokens.",
-        f"Videos are sampled with ffmpeg at {VIDEO_SAMPLE_FPS:g} fps and each "
-        "frame is processed as one image.",
+        f"Videos are sampled like minicpmo-utils 1.0.6: {VIDEO_SAMPLE_FPS:g} frame "
+        f"per second (ceil(duration) frames), or {MAX_NUM_FRAMES} uniformly "
+        f"spaced frames for videos longer than {MAX_NUM_FRAMES} s. Each frame is "
+        "one image; with video present, use_image_id=False as in the model "
+        "card's video example. MAX_NUM_FRAMES overrides from the environment "
+        "and the stack_frames high-refresh mode are not modelled.",
     )
 
     def analyze(
@@ -32,12 +41,18 @@ class MiniCPMo45Adapter(ModelAdapter):
     ) -> TokenReport:
         normalized_messages = self._normalize_messages(messages)
 
-        minicpm_messages, visual_sources, audio_sources = self._to_minicpm_messages(
-            normalized_messages, add_generation_prompt
+        minicpm_messages, visual_sources, audio_sources, frame_times = (
+            self._to_minicpm_messages(normalized_messages, add_generation_prompt)
         )
 
+        # The model card's video chat passes use_image_id=False; image-only
+        # chats keep the processor default (True).
+        image_id_kwargs = {"use_image_id": False} if frame_times else {}
         inputs = self.processor(
-            **minicpm_messages, max_slice_nums=1, return_tensors="pt"
+            **minicpm_messages,
+            max_slice_nums=1,
+            return_tensors="pt",
+            **image_id_kwargs,
         )
 
         segments = self._sort_segments(
@@ -67,7 +82,7 @@ class MiniCPMo45Adapter(ModelAdapter):
             kv_cache_dtype=kv_cache_dtype,
             messages=messages,
             media_masks=self._bound_masks(input_ids, bounded),
-            media_properties=self._bound_properties(visual_sources),
+            media_properties=self._bound_properties(visual_sources, frame_times),
             add_generation_prompt=add_generation_prompt,
         )
 
@@ -78,11 +93,17 @@ class MiniCPMo45Adapter(ModelAdapter):
         enable_thinking: bool = False,
         omni: bool = True,
         use_tts_template: bool = False,
-    ) -> tuple[dict[str, Any], list[MediaSource], list[MediaSource]]:
+    ) -> tuple[
+        dict[str, Any],
+        list[MediaSource],
+        list[MediaSource],
+        dict[tuple[int, int], list[float]],
+    ]:
         images = []
         audios = []
         visual_sources = []
         audio_sources = []
+        frame_times: dict[tuple[int, int], list[float]] = {}
 
         for message_index, message in enumerate(messages):
             content = message["content"]
@@ -118,7 +139,8 @@ class MiniCPMo45Adapter(ModelAdapter):
                     if not Path(c["video"]).is_file():
                         raise FileNotFoundError(f"Video not found: {c['video']}")
 
-                    video_segments = self.load_video_frames(c["video"])
+                    video_segments, times = self.load_video_frames(c["video"])
+                    frame_times[(message_index, content_index)] = times
                     cur_msgs.append("<image>./</image>" * len(video_segments))
                     images.extend(video_segments)
                     visual_sources.extend(
@@ -144,7 +166,7 @@ class MiniCPMo45Adapter(ModelAdapter):
             "audios": audios if audios else None,
         }
 
-        return processor_kwargs, visual_sources, audio_sources
+        return processor_kwargs, visual_sources, audio_sources, frame_times
 
     @staticmethod
     def _bound_masks(
@@ -164,6 +186,7 @@ class MiniCPMo45Adapter(ModelAdapter):
     @staticmethod
     def _bound_properties(
         visual_sources: list[MediaSource],
+        frame_times: dict[tuple[int, int], list[float]] | None = None,
     ) -> dict[tuple[int, int], dict[str, Any]]:
         counts: dict[MediaSource, int] = {}
         for source in visual_sources:
@@ -174,11 +197,17 @@ class MiniCPMo45Adapter(ModelAdapter):
             key = (source.message_index, source.content_index)
             if source.modality == "image":
                 properties[key] = {"slices": count, "max_slice_nums": 1}
+                continue
+
+            item: dict[str, Any] = {"frames_sampled": count}
+            times = (frame_times or {}).get(key)
+            if times and times != [float(i) for i in range(len(times))]:
+                item["frame_sampling"] = f"uniform, at most {MAX_NUM_FRAMES} frames"
             else:
-                properties[key] = {
-                    "frames_sampled": count,
-                    "sample_fps": VIDEO_SAMPLE_FPS,
-                }
+                item["sample_fps"] = VIDEO_SAMPLE_FPS
+            if times:
+                item["last_frame_seconds"] = times[-1]
+            properties[key] = item
 
         return properties
 
@@ -189,34 +218,43 @@ class MiniCPMo45Adapter(ModelAdapter):
     def load_video_frames(
         video_path: str | Path,
         *,
-        fps: float = VIDEO_SAMPLE_FPS,
-    ) -> list[PImage.Image]:
-        video_path = Path(video_path)
+        max_frames: int = MAX_NUM_FRAMES,
+    ) -> tuple[list[PImage.Image], list[float]]:
+        """Decode the frames minicpmo-utils samples; return them and their times.
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            output_pattern = Path(temp_dir) / "frame_%06d.jpg"
+        Mirrors the default decord path of ``get_video_frame_audio_segments``:
+        duration is frame count / average fps and frame ``i`` of a timestamp
+        ``t`` is ``int(t * fps)``.
+        """
+        import av
 
-            command = [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-i",
-                str(video_path),
-                "-vf",
-                f"fps={fps}",
-                "-q:v",
-                "2",
-                str(output_pattern),
-            ]
+        path = str(video_path)
+        with av.open(path) as container:
+            stream = container.streams.video[0]
+            rate = stream.average_rate or stream.base_rate
+            total = stream.frames or sum(
+                1 for packet in container.demux(stream) if packet.size
+            )
+        if not rate or total <= 0:
+            raise ValueError(f"Cannot read frame rate or frame count: {path}")
 
-            subprocess.run(command, check=True)
+        fps = float(rate)
+        times = video_frame_times(total / fps, max_frames)
+        indices = [min(int(t * fps), total - 1) for t in times]
+        wanted = set(indices)
 
-            frames = []
-            for frame_path in sorted(Path(temp_dir).glob("frame_*.jpg")):
-                with PImage.open(frame_path) as image:
-                    frames.append(image.convert("RGB").copy())
+        decoded: dict[int, PImage.Image] = {}
+        if wanted:
+            with av.open(path) as container:
+                last = max(wanted)
+                for index, frame in enumerate(container.decode(video=0)):
+                    if index in wanted:
+                        decoded[index] = frame.to_image().convert("RGB")
+                    if index >= last:
+                        break
 
-        return frames
+        kept = [(t, i) for t, i in zip(times, indices, strict=True) if i in decoded]
+        return [decoded[i] for _, i in kept], [t for t, _ in kept]
 
     @staticmethod
     def _build_bound_segments(
@@ -248,3 +286,19 @@ class MiniCPMo45Adapter(ModelAdapter):
             )
             for source, tokens in token_counts.items()
         )
+
+
+def uniform_sample(values: list, count: int) -> list:
+    """Pick ``count`` evenly spaced items, as minicpmo-utils ``uniform_sample``."""
+    if len(values) <= count:
+        return list(values)
+    positions = np.linspace(0, len(values) - 1, count, dtype=int)
+    return [values[int(position)] for position in positions]
+
+
+def video_frame_times(duration: float, max_frames: int = MAX_NUM_FRAMES) -> list[float]:
+    """Timestamps (seconds) minicpmo-utils samples from a video of ``duration``."""
+    if duration > max_frames:
+        grid = [round(i * 0.1, 1) for i in range(int(duration / 0.1))]
+        return uniform_sample(grid, max_frames)
+    return [float(i) for i in range(math.ceil(duration))]

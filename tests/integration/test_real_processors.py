@@ -31,7 +31,7 @@ CASES = [
     ("Qwen/Qwen3-VL-8B-Instruct", False, [IMAGE, VIDEO]),
     ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False, [IMAGE, AUDIO, VIDEO]),
     ("google/gemma-4-e4b-it", False, [IMAGE, AUDIO, VIDEO]),
-    ("openbmb/MiniCPM-o-4_5", True, [IMAGE, AUDIO]),
+    ("openbmb/MiniCPM-o-4_5", True, [IMAGE, AUDIO, VIDEO]),
     ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", True, [IMAGE, AUDIO]),
 ]
 
@@ -114,3 +114,17 @@ def test_gemma4_audio_support_follows_config_not_model_id(tmp_path) -> None:
     adapter = Gemma4Adapter("google/gemma-4-31B-it", None, config)
     with pytest.raises(ValueError, match="config.audio_config is null"):
         adapter.analyze([Message.user(AUDIO)])
+
+
+def test_minicpmo45_samples_video_like_minicpmo_utils() -> None:
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for MiniCPM-o")
+
+    analyzer = Analyzer.from_pretrained("openbmb/MiniCPM-o-4_5", trust_remote_code=True)
+    report = analyzer.analyze([Message.user(VIDEO, Text("Describe."))])
+    video = report.media[0]
+
+    # 25.1 s clip: ceil(duration) = 26 frames, one image of 64 tokens each.
+    assert video.properties["frames_sampled"] == 26
+    assert video.properties["last_frame_seconds"] == 25.0
+    assert report.video_tokens == 26 * 64
