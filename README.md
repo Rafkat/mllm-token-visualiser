@@ -178,18 +178,30 @@ Removing every special token would also remove genuine modality positions, while
 ## Requirements
 
 - Python `>=3.11,<3.15`
-- PyTorch 2.13
+- PyTorch 2.13 or later
 - Transformers `>=5.2,<6`
-- PyAV 18 or later for Nemotron video decoding
+- PyAV 18 or later for Nemotron and MiniCPM-o video decoding
 - FFmpeg shared libraries for processor paths that decode audio or video through TorchCodec
 
 TorchAudio 2.11 supports PyTorch 2.11 and later through PyTorch's stable ABI. TorchCodec 0.16 adds support for FFmpeg 9.
 
 ## Installation
 
-The project uses [uv](https://docs.astral.sh/uv/) for dependency management and packaging.
+Install from PyPI:
+
+```bash
+pip install mllm-token-visualiser
+# or, in a uv project
+uv add mllm-token-visualiser
+```
+
+The package is imported as `mllm_tokens` and installs the `mllm-tokens` command. For Qwen3-Omni, add the optional utilities with `pip install "mllm-token-visualiser[omni]"`.
+
+PyTorch is a dependency. If you need a specific CUDA or CPU build, install PyTorch first by following the [PyTorch instructions](https://pytorch.org/get-started/locally/).
 
 ### Development installation
+
+The project uses [uv](https://docs.astral.sh/uv/) for dependency management and packaging.
 
 ```bash
 git clone https://github.com/Rafkat/mllm-token-visualiser.git
@@ -211,10 +223,10 @@ Build the distribution:
 uv build
 ```
 
-Install version 0.6.0 into another uv project:
+Install version 0.7.0 into another uv project:
 
 ```bash
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.6.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.7.0-py3-none-any.whl
 ```
 
 ### FFmpeg and video support
@@ -559,7 +571,7 @@ mkdir test_project
 cd test_project
 uv init
 uv python pin 3.12
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.6.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.7.0-py3-none-any.whl
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 
@@ -603,7 +615,7 @@ When adding an adapter, include processor-level tests and document the model che
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE.md).
+Licensed under the [Apache License 2.0](https://github.com/Rafkat/mllm-token-visualiser/blob/main/LICENSE.md). See the [changelog](https://github.com/Rafkat/mllm-token-visualiser/blob/main/CHANGELOG.md) for release notes.
 
 ---
 
