@@ -28,6 +28,8 @@ The library distinguishes user text, modality positions, chat-template overhead,
 
 Gemma 4 modality support depends on the selected checkpoint and its processor. The adapter can account for image, video, and audio placeholders when the checkpoint supports them. Audio support is read from `config.audio_config`, so local paths and renamed fine-tunes work: it is set for E2B, E4B, and 12B, and null for 26B-A4B and 31B. Only a config without that attribute falls back to the model ID, with a warning. The 12B checkpoints use `model_type` `gemma4_unified`, which is not yet registered or tested, so they are matched by model ID only.
 
+MiniCPM-o 4.5 video frames are sampled the way `minicpmo-utils` 1.0.6 (`get_video_frame_audio_segments`, used by the model card) does it: one frame per started second (`ceil(duration)` frames), or 64 uniformly spaced frames for videos longer than 64 seconds. Each frame is one image with `max_slice_nums=1`, and `use_image_id=False` when the conversation contains video. Frames are decoded with PyAV, so this path does not need the `ffmpeg` executable. The `stack_frames` high-refresh mode and the `MAX_NUM_FRAMES` environment override are not modelled.
+
 The Nemotron adapter has been checked against the processor of
 `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8` (revision `0acd4b1c`).
 Other precision variants may use different revisions of the remote processor

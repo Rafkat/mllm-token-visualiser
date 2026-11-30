@@ -1,10 +1,17 @@
 from unittest.mock import Mock
 
+import pytest
 import torch
+from test_nemotron import write_test_video
 
 from mllm_tokens import Audio, Image, Message, Text, TokenSegment, Video
 from mllm_tokens.adapters.base import MediaSource
-from mllm_tokens.adapters.minicpmo45 import MiniCPMo45Adapter
+from mllm_tokens.adapters.minicpmo45 import (
+    MAX_NUM_FRAMES,
+    MiniCPMo45Adapter,
+    uniform_sample,
+    video_frame_times,
+)
 
 
 class ProcessorOutput(dict):
@@ -32,6 +39,7 @@ def test_minicpmo45_builds_all_modality_segments() -> None:
                 MediaSource(0, 3, "user", "video"),
             ],
             [MediaSource(0, 2, "user", "audio")],
+            {(0, 3): [0.0, 1.0]},
         )
     )
     adapter._kv_cache_bytes_per_token = Mock(return_value=1024)
@@ -56,6 +64,9 @@ def test_minicpmo45_builds_all_modality_segments() -> None:
         TokenSegment(0, 3, "user", "video", 13),
     )
     assert report.template_tokens == 21
+    # Video present: frame placeholders without image IDs, as the model card.
+    assert processor.call_args.kwargs["use_image_id"] is False
+    assert report.media[-1].properties["last_frame_seconds"] == 1.0
     assert report.total_tokens == (
         report.text_tokens
         + report.image_tokens
@@ -88,3 +99,65 @@ def test_minicpmo45_bound_masks_and_properties() -> None:
         (0, 1): {"slices": 1, "max_slice_nums": 1},
         (0, 2): {"frames_sampled": 2, "sample_fps": 1.0},
     }
+
+
+def test_frame_times_take_one_frame_per_started_second() -> None:
+    # minicpmo-utils: ceil(duration) frames at 0, 1, 2, ... seconds.
+    assert video_frame_times(25.108) == [float(i) for i in range(26)]
+    assert video_frame_times(3.0) == [0.0, 1.0, 2.0]
+    assert video_frame_times(0.4) == [0.0]
+    assert video_frame_times(0.0) == []
+
+
+def test_frame_times_cap_long_videos_at_max_frames() -> None:
+    assert len(video_frame_times(float(MAX_NUM_FRAMES))) == MAX_NUM_FRAMES
+
+    times = video_frame_times(600.0)
+
+    assert len(times) == MAX_NUM_FRAMES
+    assert times[0] == 0.0
+    assert times[-1] == 599.9
+    assert times == sorted(times)
+
+
+def test_uniform_sample_matches_numpy_linspace_indices() -> None:
+    values = list(range(10))
+
+    assert uniform_sample(values, 4) == [0, 3, 6, 9]
+    assert uniform_sample(values, 20) == values
+
+
+def test_bound_properties_describe_uniform_sampling() -> None:
+    frame = MediaSource(0, 0, "user", "video")
+    times = video_frame_times(600.0)
+
+    properties = MiniCPMo45Adapter._bound_properties(
+        [frame] * len(times), {(0, 0): times}
+    )
+
+    assert properties[(0, 0)] == {
+        "frames_sampled": MAX_NUM_FRAMES,
+        "frame_sampling": f"uniform, at most {MAX_NUM_FRAMES} frames",
+        "last_frame_seconds": 599.9,
+    }
+
+
+@pytest.mark.media
+@pytest.mark.parametrize(
+    ("fps", "frames", "expected_times"),
+    [
+        (10, 35, [0.0, 1.0, 2.0, 3.0]),  # 3.5 s
+        (2, 140, video_frame_times(70.0)),  # 70 s: capped at 64 frames
+    ],
+)
+def test_load_video_frames_follows_reference_sampling(
+    tmp_path, fps, frames, expected_times
+) -> None:
+    path = tmp_path / "clip.mp4"
+    write_test_video(path, fps=fps, frames=frames)
+
+    images, times = MiniCPMo45Adapter.load_video_frames(path)
+
+    assert times == expected_times
+    assert len(images) == len(times)
+    assert images[0].size == (32, 32)
