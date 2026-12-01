@@ -179,7 +179,7 @@ Removing every special token would also remove genuine modality positions, while
 
 - Python `>=3.11,<3.15`
 - PyTorch 2.13 or later
-- Transformers `>=5.2,<6`
+- Transformers `>=5.2,<5.15` (newer versions break the Gemma 4 adapter; support is planned)
 - PyAV 18 or later for Nemotron and MiniCPM-o video decoding
 - FFmpeg shared libraries for processor paths that decode audio or video through TorchCodec
 
@@ -226,7 +226,7 @@ uv build
 Install version 0.7.0 into another uv project:
 
 ```bash
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.7.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.7.1-py3-none-any.whl
 ```
 
 ### FFmpeg and video support
@@ -571,7 +571,7 @@ mkdir test_project
 cd test_project
 uv init
 uv python pin 3.12
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.7.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.7.1-py3-none-any.whl
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 

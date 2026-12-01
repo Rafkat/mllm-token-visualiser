@@ -23,8 +23,10 @@ class Gemma4Adapter(ModelAdapter):
         "Audio support is read from config.audio_config: a checkpoint has an "
         "audio encoder when it is set. Without that attribute it is inferred "
         "from the model ID (e2b, e4b, 12b), with a warning.",
-        "Gemma 4 sliding-window layers are counted as full-attention layers, "
-        "so the KV-cache estimate is an upper bound for long contexts.",
+        "The Gemma 4 KV-cache estimate uses config.head_dim (256) for every "
+        "layer. Full-attention layers (global_head_dim 512), layers that share "
+        "another layer's KV cache, and the sliding window are not modelled, so "
+        "the estimate can be too high or too low.",
     )
 
     def analyze(

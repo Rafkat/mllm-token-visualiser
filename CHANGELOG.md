@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
+## [0.7.1] - 2026-12-01
+
+### Fixed
+
+- Limit `transformers` to `<5.15`, the tested range. With 0.7.0, a fresh
+  install resolves transformers 5.24, where every Gemma 4 analysis fails
+  (from 5.15, `config.head_dim` is a per-layer attribute) and Gemma 4 video
+  fails (from 5.19, `video_position_ids` is returned per frame). Other models
+  and the newer torch 2.15 and librosa 1.0 pass the full test suite.
+
+### Known issues
+
+- The Gemma 4 KV-cache estimate uses `head_dim` (256) for every layer. Gemma 4
+  full-attention layers use `global_head_dim` (512), E2B and E4B share KV caches
+  between some layers, and sliding-window layers keep only the last
+  `sliding_window` tokens. The estimate can therefore be too high or too low;
+  0.7.0 incorrectly described it as an upper bound. A fix is planned.
+
 ## [0.7.0] - 2026-11-30
 
 First release published to PyPI.
