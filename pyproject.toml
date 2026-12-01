@@ -2,7 +2,7 @@
 name = "mllm-token-visualiser"
 license = "Apache-2.0"
 license-files = ["LICENSE.md"]
-version = "0.7.0"
+version = "0.7.1"
 description = "Token analysis and visualisation for multimodal language models"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -38,7 +38,9 @@ dependencies = [
     "torchaudio>=2.11.0",
     "torchcodec>=0.16.0",
     "torchvision>=0.28.0",
-    "transformers>=5.2,<6",
+    # 5.15 makes Gemma 4 head_dim per-layer; 5.19 changes Gemma 4 video
+    # position IDs. Lift once the adapter supports both.
+    "transformers>=5.2,<5.15",
     "typer>=0.12",
 ]
 
