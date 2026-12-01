@@ -23,7 +23,10 @@ FIELD_ACCURACY = {
     "template_tokens": "derived: total minus text and media tokens",
     "token_id_bytes": "exact: size of the input_ids tensor",
     "kv_cache_bytes": "estimate: architectural KV-cache model (see assumptions)",
-    "kv_cache_bytes_per_token": "estimate: architectural KV-cache model",
+    "kv_cache_bytes_per_token": (
+        "estimate: kv_cache_bytes / total_tokens (the per-layer rate for "
+        "uniform decoders)"
+    ),
 }
 
 
@@ -135,11 +138,15 @@ class TokenReport:
 
     def kv_cache_bytes_by_kind(self) -> dict[str, int] | None:
         """Estimated KV-cache bytes attributed to each token kind."""
-        if self.kv_cache_bytes_per_token is None:
+        if self.kv_cache_bytes is None or self.kv_cache_bytes_per_token is None:
             return None
 
+        # Proportional to token counts. For uniform decoders this equals
+        # tokens * kv_cache_bytes_per_token; with sliding windows or shared
+        # KV it splits the context's total the same way.
+        total = self.total_tokens
         return {
-            kind: tokens * self.kv_cache_bytes_per_token
+            kind: self.kv_cache_bytes * tokens // total if total else 0
             for kind, tokens in self.tokens_by_kind().items()
         }
 

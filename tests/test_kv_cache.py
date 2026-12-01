@@ -4,7 +4,6 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from mllm_tokens.adapters.gemma4 import Gemma4Adapter
 from mllm_tokens.adapters.minicpmo45 import MiniCPMo45Adapter
 from mllm_tokens.adapters.nemotron import NemotronAdapter
 from mllm_tokens.adapters.qwen3omni import Qwen3OmniAdapter
@@ -38,7 +37,6 @@ class TextConfigOnly:
             Qwen3OmniAdapter,
             SimpleNamespace(thinker_config=SimpleNamespace(text_config=DECODER)),
         ),
-        (Gemma4Adapter, SimpleNamespace(text_config=DECODER)),
         (MiniCPMo45Adapter, TextConfigOnly(DECODER)),
     ],
 )

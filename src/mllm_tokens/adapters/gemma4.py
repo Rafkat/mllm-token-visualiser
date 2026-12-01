@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Any
 
 from mllm_tokens.adapters.base import MediaModality, ModelAdapter
@@ -23,10 +24,12 @@ class Gemma4Adapter(ModelAdapter):
         "Audio support is read from config.audio_config: a checkpoint has an "
         "audio encoder when it is set. Without that attribute it is inferred "
         "from the model ID (e2b, e4b, 12b), with a warning.",
-        "The Gemma 4 KV-cache estimate uses config.head_dim (256) for every "
-        "layer. Full-attention layers (global_head_dim 512), layers that share "
-        "another layer's KV cache, and the sliding window are not modelled, so "
-        "the estimate can be too high or too low.",
+        "Gemma 4 KV cache is summed per layer: full-attention layers use their "
+        "own head_dim and KV heads (global_head_dim, num_global_key_value_heads), "
+        "layers that reuse another layer's KV cache (num_kv_shared_layers) add "
+        "nothing, and sliding-window layers keep at most sliding_window - 1 "
+        "positions, as transformers' DynamicCache does. kv_cache_bytes_per_token "
+        "is the average over this context.",
     )
 
     def analyze(
@@ -128,11 +131,9 @@ class Gemma4Adapter(ModelAdapter):
         else:
             media_processor = getattr(self.processor, f"{modality}_processor")
             pooling_area = media_processor.pooling_kernel_size**2
-            valid_positions = position_ids[..., 0] >= 0
-            valid_positions = valid_positions.reshape(valid_positions.shape[0], -1)
             token_counts = [
-                int(valid_count.item()) // pooling_area
-                for valid_count in valid_positions.sum(dim=1)
+                patches // pooling_area
+                for patches, _ in _patches_per_item(inputs, modality)
             ]
 
         return self._build_segments_from_counts(
@@ -167,19 +168,164 @@ class Gemma4Adapter(ModelAdapter):
 
         media_processor = getattr(self.processor, f"{modality}_processor", None)
         pooling = getattr(media_processor, "pooling_kernel_size", None)
-        valid = (position_ids[..., 0] >= 0).reshape(position_ids.shape[0], -1)
 
         properties = {}
         sources = self._build_media_sources(messages, modality)
-        for index, source in enumerate(sources[: position_ids.shape[0]]):
-            item: dict[str, Any] = {"patches": int(valid[index].sum().item())}
+        for source, (patches, frames) in zip(
+            sources, _patches_per_item(inputs, modality), strict=False
+        ):
+            item: dict[str, Any] = {"patches": patches}
             if isinstance(pooling, int):
                 item["pooling_kernel_size"] = pooling
-            if modality == "video" and position_ids.ndim == 4:
-                item["frames_sampled"] = int(position_ids.shape[1])
+            if frames is not None:
+                item["frames_sampled"] = frames
             properties[(source.message_index, source.content_index)] = item
 
         return properties
 
     def _kv_cache_config(self) -> Any:
         return self.config.text_config
+
+    def _kv_cache_layers(self, dtype: str) -> list["KVLayer"]:
+        """Cache-owning decoder layers, with bytes per cached position."""
+        dtype_bytes = self._dtype_bytes(dtype)
+        return [
+            layer
+            for layer in gemma4_kv_layers(self._kv_cache_config(), dtype_bytes)
+            if not layer.shared
+        ]
+
+    def _kv_cache_bytes(self, total_tokens: int, dtype: str) -> int:
+        return sum(
+            layer.bytes_per_position * layer.cached_positions(total_tokens)
+            for layer in self._kv_cache_layers(dtype)
+        )
+
+    def _kv_cache_bytes_per_token(self, dtype: str) -> int:
+        """Bytes per position while the context is shorter than the window."""
+        return sum(layer.bytes_per_position for layer in self._kv_cache_layers(dtype))
+
+    def _kv_cache_dimensions(self, dtype: str) -> dict[str, int]:
+        config = self._kv_cache_config()
+        layers = gemma4_kv_layers(config, self._dtype_bytes(dtype))
+        cached = [layer for layer in layers if not layer.shared]
+        dims = {
+            "cached_layers": len(cached),
+            "kv_shared_layers": len(layers) - len(cached),
+            "dtype_bytes": self._dtype_bytes(dtype),
+        }
+        for prefix, sliding in (("full", False), ("sliding", True)):
+            group = [layer for layer in cached if (layer.window is not None) == sliding]
+            dims[f"{prefix}_attention_layers"] = len(group)
+            if group:
+                dims[f"{prefix}_head_dim"] = max(layer.head_dim for layer in group)
+                dims[f"{prefix}_num_key_value_heads"] = max(
+                    layer.num_key_value_heads for layer in group
+                )
+        if isinstance(config.sliding_window, int):
+            dims["sliding_window"] = config.sliding_window
+        return dims
+
+
+@dataclass(frozen=True, slots=True)
+class KVLayer:
+    layer_type: str
+    head_dim: int
+    num_key_value_heads: int
+    shared: bool
+    window: int | None
+    dtype_bytes: int
+
+    @property
+    def bytes_per_position(self) -> int:
+        """Keys and values for one cached position of this layer."""
+        return 2 * self.num_key_value_heads * self.head_dim * self.dtype_bytes
+
+    def cached_positions(self, total_tokens: int) -> int:
+        """Positions kept after a context of ``total_tokens``.
+
+        transformers' DynamicSlidingWindowLayer keeps the last
+        ``sliding_window - 1`` positions.
+        """
+        if self.window is None:
+            return total_tokens
+        return min(total_tokens, self.window - 1)
+
+
+def gemma4_kv_layers(config: Any, dtype_bytes: int) -> list[KVLayer]:
+    """Per-layer KV-cache shapes of a Gemma 4 text config.
+
+    Mirrors ``Gemma4TextAttention``: full-attention layers use
+    ``global_head_dim`` and, with ``attention_k_eq_v``,
+    ``num_global_key_value_heads``; the last ``num_kv_shared_layers`` layers
+    reuse earlier layers' keys and values. transformers 5.15+ exposes the
+    resolved values as ``config.per_layer_config[i]`` and refuses the
+    ambiguous global ``head_dim``; older versions only have the global fields.
+    """
+    layer_types = list(config.layer_types)
+    count = len(layer_types)
+    sharing = getattr(config, "kv_sharing_modes", None)
+    if sharing is None:
+        first_shared = count - (getattr(config, "num_kv_shared_layers", 0) or 0)
+        sharing = [None if i < first_shared else "reuse" for i in range(count)]
+    per_layer = getattr(config, "per_layer_config", None)
+
+    layers = []
+    for index, layer_type in enumerate(layer_types):
+        sliding = layer_type == "sliding_attention"
+        if per_layer is not None:
+            head_dim = per_layer[index].head_dim
+            num_heads = per_layer[index].num_key_value_heads
+        else:
+            global_dim = getattr(config, "global_head_dim", None)
+            head_dim = global_dim if not sliding and global_dim else config.head_dim
+            use_global_heads = not sliding and getattr(
+                config, "attention_k_eq_v", False
+            )
+            num_heads = (
+                config.num_global_key_value_heads
+                if use_global_heads
+                else config.num_key_value_heads
+            )
+        layers.append(
+            KVLayer(
+                layer_type=layer_type,
+                head_dim=int(head_dim),
+                num_key_value_heads=int(num_heads),
+                shared=sharing[index] == "reuse",
+                window=int(config.sliding_window) if sliding else None,
+                dtype_bytes=dtype_bytes,
+            )
+        )
+    return layers
+
+
+def _patches_per_item(inputs: Any, modality: str) -> list[tuple[int, int | None]]:
+    """Valid patches and frame count for each image or video, in order.
+
+    transformers <= 5.18 returns one row per item (videos as
+    ``[videos, frames, patches, 2]``). From 5.19, video rows are frames of all
+    videos concatenated, with ``num_frames_per_video`` saying how many belong
+    to each video.
+    """
+    position_ids = inputs.get(f"{modality}_position_ids")
+    if position_ids is None:
+        return []
+
+    valid = (position_ids[..., 0] >= 0).reshape(position_ids.shape[0], -1)
+    per_row = [int(count) for count in valid.sum(dim=1)]
+
+    frames_per_video = inputs.get("num_frames_per_video")
+    if modality == "video" and frames_per_video is not None and position_ids.ndim == 3:
+        result, start = [], 0
+        for frames in (int(n) for n in frames_per_video):
+            result.append((sum(per_row[start : start + frames]), frames))
+            start += frames
+        return result
+
+    frames = (
+        int(position_ids.shape[1])
+        if modality == "video" and position_ids.ndim == 4
+        else None
+    )
+    return [(patches, frames) for patches in per_row]

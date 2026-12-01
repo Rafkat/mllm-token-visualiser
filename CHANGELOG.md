@@ -5,6 +5,38 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
+## [Unreleased]
+
+### Fixed
+
+- Gemma 4 works with transformers 5.15 and later again, and the
+  `transformers<5.15` limit from 0.7.1 is lifted (`>=5.2,<6`). The adapter
+  reads per-layer attention settings from `config.per_layer_config` when
+  present. It also reads video frames from the per-frame
+  `video_position_ids` layout and `num_frames_per_video` that transformers
+  uses from 5.19.
+- The Gemma 4 KV-cache estimate is computed per layer: `global_head_dim`
+  and `num_global_key_value_heads` for full-attention layers, no cache for
+  KV-shared layers, and at most `sliding_window - 1` positions for sliding
+  layers. It matches the bytes in transformers' `DynamicCache` exactly
+  (measured for E2B, E4B, 26B-A4B, and 31B layouts on transformers 5.14.1
+  and 5.24.1). Earlier versions overestimated every checkpoint. Per position
+  in short contexts, E4B was 86,016 bytes and is now 57,344 (bf16); at
+  128k tokens, 31B was 120 GiB and is now 10.8 GiB.
+- Correction to the 0.7.1 notes: they said the old Gemma 4 estimate could be
+  too high or too low. For all official checkpoints it was too high, so
+  0.7.0's "upper bound" was correct, but loose.
+
+### Changed
+
+- `kv_cache_bytes_per_token` is the average over the analysed context, which
+  differs from the per-layer rate only for models with sliding windows or
+  shared KV (Gemma 4). `kv_cache_bytes_by_kind()` splits `kv_cache_bytes` in
+  proportion to token counts. This gives the same numbers as before for every
+  other model.
+- Adapters can override `_kv_cache_bytes(total_tokens, dtype)` for estimates
+  that are not linear in the context length.
+
 ## [0.7.1] - 2026-12-01
 
 ### Fixed
