@@ -1,24 +1,52 @@
 [project]
 name = "mllm-token-visualiser"
 license = "Apache-2.0"
-version = "0.6.0"
+license-files = ["LICENSE.md"]
+version = "0.7.0"
 description = "Token analysis and visualisation for multimodal language models"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
+authors = [{ name = "Rafkat Galeev" }]
+keywords = [
+    "multimodal",
+    "llm",
+    "vlm",
+    "tokens",
+    "tokenizer",
+    "kv-cache",
+    "transformers",
+    "visualization",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "av>=18.0.0",
-    "librosa==0.11.0",
+    "librosa>=0.11.0",
     "pillow>=10.0",
     "pyyaml>=6.0",
     "qwen-vl-utils>=0.0.14,<0.1",
     "rich>=13.0",
-    "torch==2.13",
+    "torch>=2.13",
     "torchaudio>=2.11.0",
     "torchcodec>=0.16.0",
     "torchvision>=0.28.0",
     "transformers>=5.2,<6",
     "typer>=0.12",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Rafkat/mllm-token-visualiser"
+Repository = "https://github.com/Rafkat/mllm-token-visualiser"
+Issues = "https://github.com/Rafkat/mllm-token-visualiser/issues"
+Changelog = "https://github.com/Rafkat/mllm-token-visualiser/blob/main/CHANGELOG.md"
 
 [project.scripts]
 mllm-tokens = "mllm_tokens.cli:main"

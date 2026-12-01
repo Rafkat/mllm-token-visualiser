@@ -864,7 +864,7 @@ wheels = [
 
 [[package]]
 name = "mllm-token-visualiser"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "av" },
@@ -897,14 +897,14 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=18.0.0" },
-    { name = "librosa", specifier = "==0.11.0" },
+    { name = "librosa", specifier = ">=0.11.0" },
     { name = "numba", marker = "extra == 'omni'", specifier = ">=0.59" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "qwen-omni-utils", marker = "extra == 'omni'", specifier = ">=0.0.9,<0.1" },
     { name = "qwen-vl-utils", specifier = ">=0.0.14,<0.1" },
     { name = "rich", specifier = ">=13.0" },
-    { name = "torch", specifier = "==2.13" },
+    { name = "torch", specifier = ">=2.13" },
     { name = "torchaudio", specifier = ">=2.11.0" },
     { name = "torchcodec", specifier = ">=0.16.0" },
     { name = "torchvision", specifier = ">=0.28.0" },

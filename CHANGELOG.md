@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/) (0.x: minor versions may change
+behaviour).
+
+## [0.7.0] - 2026-11-30
+
+First release published to PyPI.
+
+### Changed: token counts
+
+Several video counts are corrected and differ from 0.6.0 for the same input.
+Compare old and new reports with care.
+
+| Model | Input (25.1 s sample video) | 0.6.0 | 0.7.0 |
+|---|---|---|---|
+| Nemotron 3 Nano Omni FP8 | video tokens | 26,163 | 13,056 (51 frames × 256) |
+| Qwen3-Omni | video tokens | 134,848 | 11,200 |
+| MiniCPM-o 4.5 | video tokens / frames | 1,600 / 25 | 1,664 / 26 |
+
+- **Nemotron:** the FP8 tokenizer has no single `<video>` token, so the
+  processor output is not the layout the model expects. The adapter rebuilds
+  each frame as 256 positions of `config.video_context_token_id` and adds a
+  warning. Frame timestamps now use the sampling rate (the last frame of the
+  sample was stamped "2.09 seconds"; it is now "25.00 seconds").
+- **Qwen3-Omni:** video is sampled at 2 fps like the model card's
+  `qwen-omni-utils` pipeline. Before, every source frame was kept.
+- **MiniCPM-o 4.5:** frames are sampled like `minicpmo-utils` 1.0.6: one per
+  started second, and at most 64 frames, spread evenly, for videos longer than
+  64 s (a 10-minute video counted 600 frames before). `use_image_id=False`
+  when video is present, as in the model card's video example.
+
+### Added
+
+- **Detailed reports:** `TokenReport.spans` maps every position to text,
+  image, video, audio, or template, with its input item and decoded text.
+  `TokenReport.media` gives per-item details: file properties, processor
+  details such as patch grids, frames, and tiles, and template overhead.
+  Also: `metadata`, `assumptions`, `warnings`, `tokens_by_kind()`,
+  `token_shares()`, and `kv_cache_bytes_by_kind()`.
+- **Export:** `to_json()` (with a schema version), `spans_csv()`,
+  `segments_csv()`.
+- **Terminal view:** `report.show()` prints a summary, composition bar, item
+  table, token map, and optionally template spans. It is readable without
+  colour.
+- **HTML report:** `report.save_html(path)` writes one self-contained page:
+  composition, an interactive token map, items, template spans, light and dark
+  themes, table views, and JSON download. Media is embedded only with
+  `embed_media=True`.
+- **Command line:** `mllm-tokens analyze MODEL CONTENT...` and
+  `mllm-tokens compare CONTENT... -m MODEL -m MODEL`, with table, JSON, HTML,
+  and CSV output.
+- **Nemotron Efficient Video Sampling:** reports `tokens_after_evs`, the video
+  tokens the model keeps after pruning. Totals and KV-cache estimates still
+  count tokens before EVS.
+
+### Fixed
+
+- Adapters are chosen from `config.model_type`, with the model ID as a
+  fallback, so local paths and renamed fine-tunes work. MiniCPM-o checkpoints
+  other than 4.5 are rejected instead of being analysed with the 4.5 adapter.
+- Gemma 4 audio support is read from `config.audio_config` instead of the
+  model ID. It is set for E2B, E4B, and 12B, and null for 26B-A4B and 31B.
+
+### Dependencies
+
+- `torch==2.13` is relaxed to `torch>=2.13`, and `librosa==0.11.0` to
+  `librosa>=0.11.0`.
+- MiniCPM-o video decoding uses PyAV instead of the `ffmpeg` executable.
+
+## Earlier versions
+
+Versions 0.2.0 to 0.6.0 were tagged on GitHub without a changelog; see the
+[tags](https://github.com/Rafkat/mllm-token-visualiser/tags).
