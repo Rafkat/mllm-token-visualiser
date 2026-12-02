@@ -128,6 +128,7 @@ class ModelAdapter(ABC):
             metadata=self._run_metadata(kv_cache_dtype, add_generation_prompt),
             assumptions=self.COMMON_ASSUMPTIONS + self.ASSUMPTIONS,
             warnings=tuple(all_warnings),
+            token_ids=_active_ids(input_ids, attention_mask),
         )
 
     def _build_spans(
@@ -235,6 +236,14 @@ class ModelAdapter(ABC):
             metadata["kv_cache"] = self._kv_cache_dimensions(kv_cache_dtype)
         except (AttributeError, TypeError, ValueError):
             metadata["kv_cache"] = None
+
+        try:
+            context = getattr(self._kv_cache_config(), "max_position_embeddings", None)
+        except AttributeError:
+            context = None
+        metadata["max_position_embeddings"] = (
+            context if isinstance(context, int) else None
+        )
 
         return metadata
 
@@ -535,3 +544,14 @@ def _add_rates(properties: dict[str, Any], tokens: int) -> None:
     frames = properties.get("frames_sampled")
     if isinstance(frames, int) and frames > 0:
         properties["tokens_per_frame"] = round(tokens / frames, 2)
+
+
+def _active_ids(input_ids: Any, attention_mask: Any) -> tuple[int, ...]:
+    """Token IDs of the active positions of a single-row batch."""
+    try:
+        if input_ids.ndim != 2 or input_ids.shape[0] != 1:
+            return ()
+        active = attention_mask[0].bool()
+        return tuple(int(value) for value in input_ids[0][active].tolist())
+    except (AttributeError, IndexError, TypeError):
+        return ()

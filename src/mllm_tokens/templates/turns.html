@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface-1: #fcfcfb;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  --hover-wash: rgba(11, 11, 11, 0.04);
+  --status-warning: #fab219;
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+  --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface-1: #1a1a19;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+    --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface-1: #1a1a19;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+  --grid: #2c2c2a; --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+  --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--page); color: var(--text-primary);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px;
+}
+main { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+header .titles { flex: 1 1 420px; min-width: 0; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.subtitle { color: var(--text-secondary); margin: 2px 0 0; }
+.actions { display: flex; gap: 8px; }
+button {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+button:hover { background: var(--hover-wash); }
+button:focus-visible, svg:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; min-width: 0; }
+.card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
+.card-head p { color: var(--text-secondary); margin: 0; flex: 1 1 260px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-secondary); }
+.legend .key { display: inline-flex; align-items: center; gap: 6px; }
+.line-key { width: 14px; height: 2px; border-radius: 1px; display: inline-block; flex: none; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; }
+.chart svg text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
+.tooltip {
+  position: absolute; pointer-events: none; z-index: 2; min-width: 200px; max-width: 360px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px;
+}
+.tooltip .head { font-weight: 600; color: var(--text-primary); margin-bottom: 4px; }
+.tooltip .row { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.tooltip .row .v { margin-left: auto; padding-left: 12px; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.note { color: var(--text-muted); font-size: 12px; margin: 6px 0 0; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table-wrap { overflow-x: auto; }
+.warning { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+.warning .icon { color: var(--status-warning); font-weight: 700; flex: none; }
+.warning .label { font-weight: 600; flex: none; }
+.muted { color: var(--text-muted); }
+[hidden] { display: none !important; }
+@media print { .actions { display: none; } .viz-root { background: #fff; } }
+
+.viz-root { --kind-text: #2a78d6; --kind-image: #eb6834; --kind-video: #1baf7a; --kind-audio: #eda100; --kind-template: #898781; }
+:root[data-theme="dark"] .viz-root { --kind-text: #3987e5; --kind-image: #d95926; --kind-video: #199e70; --kind-audio: #c98500; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .viz-root { --kind-text: #3987e5; --kind-image: #d95926; --kind-video: #199e70; --kind-audio: #c98500; } }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.tile .label { color: var(--text-secondary); }
+.tile .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .note { color: var(--text-muted); font-size: 12px; }
+.tile.hero .value { font-size: 40px; line-height: 1.1; }
+.swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.chart .col:hover, .chart .col.active { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<main id="app">
+  <header>
+    <div class="titles">
+      <h1 id="title"></h1>
+      <p class="subtitle" id="subtitle"></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="theme-toggle">Theme: auto</button>
+      <button type="button" id="download-json">Download JSON</button>
+    </div>
+  </header>
+  <section class="card tiles" id="tiles" aria-label="Summary"></section>
+  <section class="card" aria-labelledby="context-title">
+    <div class="card-head">
+      <h2 id="context-title">Context after each message</h2>
+      <p>Tokens of the whole prompt at each step, by kind.</p>
+    </div>
+    <div class="chart" id="context-chart"></div>
+    <div class="legend" id="context-legend"></div>
+  </section>
+  <section class="card" aria-labelledby="work-title">
+    <div class="card-head">
+      <h2 id="work-title">Work per step</h2>
+      <p>Reused: tokens kept from the cache. New: prefilled for user and system messages, generated for assistant messages. ⚠ marks a prompt that differs from the cache before its end, so the cache after that point is dropped.</p>
+    </div>
+    <div class="chart" id="work-chart"></div>
+    <div class="legend" id="work-legend"></div>
+  </section>
+  <section class="card" aria-labelledby="kv-title">
+    <div class="card-head">
+      <h2 id="kv-title">KV cache (estimate)</h2>
+      <p id="kv-note"></p>
+    </div>
+    <div class="chart" id="kv-chart"></div>
+  </section>
+  <section class="card" aria-labelledby="table-title">
+    <div class="card-head">
+      <h2 id="table-title">All steps</h2>
+      <button type="button" data-toggle="steps-table">Show table</button>
+    </div>
+    <div class="table-wrap" id="steps-table" hidden></div>
+  </section>
+  <section class="card" aria-labelledby="notes-title">
+    <div class="card-head"><h2 id="notes-title">Notes</h2></div>
+    <div id="notes"></div>
+  </section>
+</main>
+</div>
+<script type="application/json" id="turns-payload">__PAYLOAD__</script>
+<script>
+(() => {
+  "use strict";
+  const data = JSON.parse(document.getElementById("turns-payload").textContent);
+  const SVG = "http://www.w3.org/2000/svg";
+  const KINDS = ["text", "image", "video", "audio", "template"];
+  const nf = new Intl.NumberFormat("en-US");
+  const fmt = (n) => nf.format(Math.round(n));
+  const pctFormat = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 0 });
+  function formatBytes(value) {
+    if (value === null || value === undefined) return "—";
+    const sign = value < 0 ? "−" : "";
+    let size = Math.abs(value);
+    for (const unit of ["B", "KiB", "MiB", "GiB"]) {
+      if (size < 1024 || unit === "GiB") return sign + (unit === "B" ? `${fmt(size)} B` : `${size.toFixed(2)} ${unit}`);
+      size /= 1024;
+    }
+  }
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "style") node.style.cssText = value;
+      else node.setAttribute(key, value === true ? "" : value);
+    }
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+  function svg(tag, attrs = {}, text) {
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function niceMax(value) {
+    if (value <= 0) return 1;
+    const mag = 10 ** Math.floor(Math.log10(value));
+    for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (value <= m * mag) return m * mag;
+    return 10 * mag;
+  }
+  function ticks(max, count) {
+    const raw = max / Math.max(1, count);
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    let step = 10 * mag;
+    for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * mag) { step = m * mag; break; }
+    const out = [];
+    for (let t = 0; t <= max + step * 1e-9; t += step) out.push(+t.toFixed(10));
+    return out;
+  }
+  const compact = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${+(n / 1e3).toFixed(1)}K` : fmt(n);
+  const tokenAxis = () => ({ scale: 1, format: compact });
+  function byteAxis(max) {
+    let k = 0;
+    while (k < 3 && max / 1024 ** (k + 1) >= 1) k += 1;
+    const unit = ["B", "KiB", "MiB", "GiB"][k];
+    return { scale: 1024 ** k, format: (t) => `${nf.format(+t.toFixed(2))} ${unit}` };
+  }
+  const swatch = (c) => el("span", { class: "swatch", style: `background:${c}` });
+  const kindColor = (k) => `var(--kind-${k})`;
+
+  const steps = data.steps.filter((s) => !s.error);
+  const label = (s) => `#${s.message_index}`;
+  const longLabel = (s) => `message ${s.message_index} · ${s.role}`;
+  const s = data.summary;
+
+  document.getElementById("title").textContent = data.model_id;
+  document.getElementById("subtitle").textContent = `${fmt(s.steps)} steps · KV cache ${data.kv_cache_dtype}` +
+    (data.max_position_embeddings ? ` · context limit ${fmt(data.max_position_embeddings)} tokens` : "");
+  const tile = (name, value, note, hero) => el("div", { class: hero ? "tile hero" : "tile" },
+    el("div", { class: "label" }, name), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
+  const tiles = document.getElementById("tiles");
+  const saved = s.prefilled_without_cache ? 1 - s.prefilled_tokens / s.prefilled_without_cache : 0;
+  tiles.append(tile("Final context", s.final_tokens === null ? "—" : fmt(s.final_tokens), "tokens after the last message", true));
+  tiles.append(tile("Final KV cache (estimate)", formatBytes(s.final_kv_cache_bytes), null));
+  tiles.append(tile("Prefilled, cache kept", fmt(s.prefilled_tokens), `from scratch every turn: ${fmt(s.prefilled_without_cache)} (${pctFormat.format(saved)} fewer)`));
+  tiles.append(tile("Generated", fmt(s.generated_tokens), "assistant text and end-of-turn tokens"));
+  tiles.append(tile("Cache prefix kept", s.broken_steps.length ? `${fmt(s.broken_steps.length)} breaks` : "every step",
+    s.broken_steps.length ? `${fmt(s.discarded_tokens)} cached tokens dropped` : "each prompt extends the previous one"));
+
+  // Columns: one per step; stacked series; optional marker per step.
+  function columns(host, series, axisFor, valueFormat, marker) {
+    host.replaceChildren();
+    const totals = steps.map((_, k) => series.reduce((sum, sr) => sum + Math.max(0, sr.values[k] || 0), 0));
+    if (!steps.length) { host.append(el("p", { class: "muted" }, "No steps to plot.")); return; }
+    const axis = axisFor(Math.max(...totals));
+    const width = Math.max(360, host.clientWidth);
+    const left = 76, right = 12, top = 18, bottom = 40, height = 280;
+    const plotW = width - left - right, plotH = height - top - bottom;
+    const yMax = niceMax(Math.max(...totals) / axis.scale);
+    const ys = (v) => top + plotH - (v / axis.scale / yMax) * plotH;
+    const band = plotW / steps.length;
+    const barW = Math.max(2, Math.min(48, band * 0.7));
+    const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, tabindex: "0", role: "img",
+      "aria-label": `Column chart, ${steps.length} steps. Use the arrow keys to step through them.` });
+    for (const t of ticks(yMax, 5)) {
+      root.append(svg("line", { x1: left, x2: left + plotW, y1: ys(t * axis.scale), y2: ys(t * axis.scale), stroke: "var(--grid)" }));
+      root.append(svg("text", { x: left - 8, y: ys(t * axis.scale) + 4, "text-anchor": "end", fill: "var(--text-muted)" }, axis.format(t)));
+    }
+    root.append(svg("line", { x1: left, x2: left + plotW, y1: top + plotH, y2: top + plotH, stroke: "var(--axis)" }));
+    const every = Math.ceil(steps.length / Math.max(1, Math.floor(plotW / 44)));
+    const groups = steps.map((step, k) => {
+      const cx = left + band * (k + 0.5);
+      const g = svg("g", { class: "col" });
+      let base = 0;
+      const parts = series.filter((sr) => (sr.values[k] || 0) > 0);
+      parts.forEach((sr, j) => {
+        const v = sr.values[k];
+        const y0 = ys(base), y1 = ys(base + v);
+        const h = Math.max(1, y0 - y1 - (j < parts.length - 1 ? 2 : 0));
+        g.append(svg("rect", { x: cx - barW / 2, y: y0 - h, width: barW, height: h, fill: sr.color, rx: j === parts.length - 1 ? 3 : 0 }));
+        base += v;
+      });
+      if (marker && marker(step)) root.append(svg("text", { x: cx, y: ys(base) - 4, "text-anchor": "middle", fill: "var(--status-warning)", "font-weight": "700" }, "⚠"));
+      if (k % every === 0) root.append(svg("text", { x: cx, y: top + plotH + 16, "text-anchor": "middle", fill: "var(--text-muted)" }, label(step)));
+      root.append(g);
+      return g;
+    });
+    root.append(svg("text", { x: left + plotW / 2, y: height - 4, "text-anchor": "middle", fill: "var(--text-secondary)" }, "Step (message index)"));
+    const tip = el("div", { class: "tooltip", hidden: true });
+    let index = -1;
+    function show(k) {
+      index = k;
+      groups.forEach((g, j) => g.classList.toggle("active", j === k));
+      const step = steps[k];
+      tip.replaceChildren(el("div", { class: "head" }, longLabel(step)),
+        ...series.filter((sr) => (sr.values[k] || 0) > 0).map((sr) => el("div", { class: "row" }, swatch(sr.color), sr.label, el("span", { class: "v" }, valueFormat(sr.values[k])))),
+        el("div", { class: "row" }, "total", el("span", { class: "v" }, valueFormat(totals[k]))),
+        marker && marker(step) ? el("div", { class: "row" }, `⚠ cache valid only before ${step.divergence_note}`) : null);
+      tip.hidden = false;
+      const cx = left + band * (k + 0.5);
+      tip.style.left = `${Math.max(0, Math.min(cx + 12, host.clientWidth - 280))}px`;
+      tip.style.top = `${top}px`;
+    }
+    const hide = () => { tip.hidden = true; groups.forEach((g) => g.classList.remove("active")); };
+    root.addEventListener("pointermove", (event) => {
+      const px = event.clientX - root.getBoundingClientRect().left;
+      if (px < left || px > left + plotW) { hide(); return; }
+      show(Math.min(steps.length - 1, Math.floor((px - left) / band)));
+    });
+    root.addEventListener("pointerleave", hide);
+    root.addEventListener("focus", () => show(index < 0 ? 0 : index));
+    root.addEventListener("blur", hide);
+    root.addEventListener("keydown", (event) => {
+      if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === "Home") show(0);
+      else if (event.key === "End") show(steps.length - 1);
+      else show(Math.min(steps.length - 1, Math.max(0, index + (event.key === "ArrowRight" ? 1 : -1))));
+    });
+    host.append(root, tip);
+  }
+
+  // Line: one series with markers and a crosshair.
+  function line(host, values, axisFor, valueFormat) {
+    host.replaceChildren();
+    const known = values.filter((v) => v !== null && v !== undefined);
+    if (!known.length) { host.append(el("p", { class: "muted" }, "No KV-cache estimate for this model.")); return; }
+    const axis = axisFor(Math.max(...known));
+    const width = Math.max(360, host.clientWidth);
+    const left = 76, right = 12, top = 12, bottom = 40, height = 240;
+    const plotW = width - left - right, plotH = height - top - bottom;
+    const yMax = niceMax(Math.max(...known) / axis.scale);
+    const band = plotW / steps.length;
+    const xs = (k) => left + band * (k + 0.5);
+    const ys = (v) => top + plotH - (v / axis.scale / yMax) * plotH;
+    const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, tabindex: "0", role: "img",
+      "aria-label": "Line chart of the KV-cache estimate per step. Use the arrow keys to step through them." });
+    for (const t of ticks(yMax, 4)) {
+      root.append(svg("line", { x1: left, x2: left + plotW, y1: ys(t * axis.scale), y2: ys(t * axis.scale), stroke: "var(--grid)" }));
+      root.append(svg("text", { x: left - 8, y: ys(t * axis.scale) + 4, "text-anchor": "end", fill: "var(--text-muted)" }, axis.format(t)));
+    }
+    root.append(svg("line", { x1: left, x2: left + plotW, y1: top + plotH, y2: top + plotH, stroke: "var(--axis)" }));
+    const every = Math.ceil(steps.length / Math.max(1, Math.floor(plotW / 44)));
+    steps.forEach((step, k) => { if (k % every === 0) root.append(svg("text", { x: xs(k), y: top + plotH + 16, "text-anchor": "middle", fill: "var(--text-muted)" }, label(step))); });
+    root.append(svg("text", { x: left + plotW / 2, y: height - 4, "text-anchor": "middle", fill: "var(--text-secondary)" }, "Step (message index)"));
+    const cross = svg("line", { y1: top, y2: top + plotH, stroke: "var(--text-secondary)", visibility: "hidden" });
+    root.append(cross);
+    let d = "";
+    values.forEach((v, k) => { if (v !== null && v !== undefined) d += `${d ? "L" : "M"}${xs(k).toFixed(1)},${ys(v).toFixed(1)}`; });
+    root.append(svg("path", { d, fill: "none", stroke: "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round" }));
+    values.forEach((v, k) => { if (v !== null && v !== undefined) root.append(svg("circle", { cx: xs(k), cy: ys(v), r: 4, fill: "var(--series-1)", stroke: "var(--surface-1)", "stroke-width": 2 })); });
+    const tip = el("div", { class: "tooltip", hidden: true });
+    let index = -1;
+    function show(k) {
+      index = k;
+      cross.setAttribute("x1", xs(k)); cross.setAttribute("x2", xs(k)); cross.setAttribute("visibility", "visible");
+      const step = steps[k];
+      tip.replaceChildren(el("div", { class: "head" }, longLabel(step)),
+        el("div", { class: "row" }, "KV cache", el("span", { class: "v" }, valueFormat(values[k]))),
+        el("div", { class: "row" }, "added", el("span", { class: "v" }, valueFormat(step.kv_added_bytes))));
+      tip.hidden = false;
+      tip.style.left = `${Math.max(0, Math.min(xs(k) + 12, host.clientWidth - 260))}px`;
+      tip.style.top = `${top}px`;
+    }
+    const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+    root.addEventListener("pointermove", (event) => {
+      const px = event.clientX - root.getBoundingClientRect().left;
+      if (px < left || px > left + plotW) { hide(); return; }
+      show(Math.min(steps.length - 1, Math.floor((px - left) / band)));
+    });
+    root.addEventListener("pointerleave", hide);
+    root.addEventListener("focus", () => show(index < 0 ? 0 : index));
+    root.addEventListener("blur", hide);
+    root.addEventListener("keydown", (event) => {
+      if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === "Home") show(0);
+      else if (event.key === "End") show(steps.length - 1);
+      else show(Math.min(steps.length - 1, Math.max(0, index + (event.key === "ArrowRight" ? 1 : -1))));
+    });
+    host.append(root, tip);
+  }
+
+  const usedKinds = KINDS.filter((k) => steps.some((st) => st.by_kind[k] > 0));
+  const contextSeries = usedKinds.map((k) => ({ label: k, color: kindColor(k), values: steps.map((st) => st.by_kind[k] || 0) }));
+  const workSeries = [
+    { label: "reused", color: "var(--kind-template)", values: steps.map((st) => st.reused_tokens) },
+    { label: "prefilled", color: "var(--series-1)", values: steps.map((st) => st.role === "assistant" ? 0 : st.new_tokens) },
+    { label: "generated", color: "var(--series-2)", values: steps.map((st) => st.role === "assistant" ? st.new_tokens : 0) },
+  ];
+  document.getElementById("context-legend").append(...contextSeries.map((sr) => el("span", { class: "key" }, swatch(sr.color), sr.label)));
+  document.getElementById("work-legend").append(...workSeries.map((sr) => el("span", { class: "key" }, swatch(sr.color), sr.label)));
+  const kvValues = steps.map((st) => st.kv_cache_bytes);
+  const last = kvValues[kvValues.length - 1];
+  document.getElementById("kv-note").textContent = last ? `Whole context at each step; ${formatBytes(last)} after the last message.` : "";
+  function drawAll() {
+    columns(document.getElementById("context-chart"), contextSeries, tokenAxis, fmt, null);
+    columns(document.getElementById("work-chart"), workSeries, tokenAxis, fmt, (st) => !st.prefix_kept);
+    line(document.getElementById("kv-chart"), kvValues, byteAxis, formatBytes);
+  }
+
+  // Table.
+  const cols = [
+    ["Msg", (st) => `#${st.message_index}`, true], ["Role", (st) => st.role],
+    ["Context", (st) => st.error ? "error" : fmt(st.total_tokens), true],
+    ["Added", (st) => st.error ? "" : `+${fmt(st.added_tokens)}`, true],
+    ["Reused", (st) => st.error ? "" : fmt(st.reused_tokens), true],
+    ["New", (st) => st.error ? "" : `${fmt(st.new_tokens)} ${st.role === "assistant" ? "generated" : "prefilled"}`, true],
+    ...usedKinds.map((k) => [k, (st) => st.error ? "" : fmt(st.by_kind[k] || 0), true]),
+    ["KV cache", (st) => formatBytes(st.kv_cache_bytes), true],
+    ["Notes", (st) => [st.error, st.prefix_kept ? null : `⚠ cache valid only before ${st.divergence_note}`, st.over_context ? "⚠ over the context limit" : null].filter(Boolean).join("; ")],
+  ];
+  document.getElementById("steps-table").append(el("table", {},
+    el("thead", {}, el("tr", {}, ...cols.map(([name, , num]) => el("th", { class: num ? "num" : null, scope: "col" }, name)))),
+    el("tbody", {}, ...data.steps.map((st) => el("tr", {}, ...cols.map(([, value, num]) => el("td", { class: num ? "num" : null }, value(st))))))));
+
+  // Notes.
+  const notes = document.getElementById("notes");
+  for (const st of data.steps) {
+    const items = [...(st.error ? [["✗", "Error", st.error]] : []),
+      ...(st.prefix_kept ? [] : [["⚠", "Cache", `message ${st.message_index}: the prompt differs from the cache at ${st.divergence_note}; ${fmt(st.discarded_tokens)} cached tokens after it are dropped and prefilled again.`]]),
+      ...(st.over_context ? [["⚠", "Context", `message ${st.message_index}: ${fmt(st.total_tokens)} tokens exceed the model's ${fmt(data.max_position_embeddings)}.`]] : []),
+      ...st.warnings.map((w) => ["⚠", "Warning", `message ${st.message_index}: ${w}`])];
+    for (const [icon, name, text] of items) notes.append(el("div", { class: "warning" }, el("span", { class: "icon", "aria-hidden": "true" }, icon), el("span", { class: "label" }, name), el("span", {}, text)));
+  }
+  notes.append(el("p", { class: "muted" }, "A user or system message is processed as the prompt up to that message with the generation prompt; the server keeps the common prefix with its cache. An assistant message is assumed to be generated exactly as given, with the template's end-of-turn tokens, after the prompt it answers."));
+
+  const themes = ["auto", "light", "dark"];
+  const toggle = document.getElementById("theme-toggle");
+  let theme = 0;
+  const setTheme = (name) => {
+    theme = themes.indexOf(name);
+    if (name === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = name;
+    toggle.textContent = `Theme: ${name}`;
+  };
+  toggle.addEventListener("click", () => setTheme(themes[(theme + 1) % themes.length]));
+  const initial = new URLSearchParams(location.search).get("theme");
+  if (initial === "light" || initial === "dark") setTheme(initial);
+  document.getElementById("download-json").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const link = el("a", { href: URL.createObjectURL(blob), download: "turns.json" });
+    document.body.append(link); link.click(); link.remove();
+  });
+  for (const button of document.querySelectorAll("[data-toggle]")) {
+    const target = document.getElementById(button.dataset.toggle);
+    button.setAttribute("aria-controls", target.id);
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => {
+      target.hidden = !target.hidden;
+      button.textContent = target.hidden ? "Show table" : "Hide table";
+      button.setAttribute("aria-expanded", String(!target.hidden));
+    });
+  }
+  drawAll();
+  let drawn = document.getElementById("app").clientWidth;
+  new ResizeObserver(() => {
+    const w = document.getElementById("app").clientWidth;
+    if (w !== drawn) { drawn = w; requestAnimationFrame(drawAll); }
+  }).observe(document.getElementById("app"));
+})();
+</script>
+</body>
+</html>

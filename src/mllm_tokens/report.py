@@ -134,6 +134,9 @@ class TokenReport:
     metadata: dict[str, Any] = field(default_factory=dict)
     assumptions: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    # Active token IDs in sequence order. Kept for comparing prompts (for
+    # example, cache reuse between turns); left out of to_dict() and to_json().
+    token_ids: tuple[int, ...] = field(default=(), repr=False, compare=False)
 
     @property
     def kv_cache_mib(self) -> float | None:
@@ -262,7 +265,9 @@ class TokenReport:
         return entries
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        data = asdict(self)
+        data.pop("token_ids")
+        return data
 
     def to_json(self, *, indent: int | None = 2) -> str:
         """Serialise the report, derived breakdowns, and field accuracy."""

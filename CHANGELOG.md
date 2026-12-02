@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
+## [Unreleased]
+
+### Added
+
+- Turn-by-turn growth: `mllm-tokens turns MODEL ...` follows a chat session
+  that keeps the KV cache between turns. For each message it reports the
+  context, the KV cache, and the tokens reused, prefilled, or generated, and
+  marks prompts that differ from the cache before its end (chat templates
+  that render earlier turns differently from how they were generated). Table,
+  JSON, CSV, or HTML. In Python: `mllm_tokens.turns.analyze_turns()`.
+- `TokenReport.token_ids` holds the active token IDs (not serialised), and
+  report metadata includes the decoder's `max_position_embeddings`.
+
 ## [0.9.0] - 2026-12-02
 
 ### Fixed
