@@ -474,3 +474,327 @@ def _runs(kinds: Sequence[str]) -> list[tuple[str, int]]:
 
 def _shorten(value: str, limit: int) -> str:
     return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+# Conversation sets -------------------------------------------------------
+
+CONVERSATION_BAR_WIDTH = 20
+
+
+def render_conversations(
+    report: Any,
+    *,
+    top: int = 20,
+    max_positions: int = 12,
+    bar_width: int = CONVERSATION_BAR_WIDTH,
+) -> RenderableType:
+    """Overview of a ``ConversationSetReport``.
+
+    ``top`` limits the conversation tables to the largest conversations
+    (0 shows all); ``max_positions`` limits the per-message columns.
+    """
+    analysed = sorted(
+        report.analysed(), key=lambda c: c.total_tokens or 0, reverse=True
+    )
+    shown = analysed[:top] if top else analysed
+    parts: list[RenderableType] = [
+        Rule(Text(report.model_id, style="bold"), align="left"),
+        _conversation_summary(report),
+        Text(),
+    ]
+
+    if analysed:
+        parts += [
+            Text("Tokens by kind, all conversations", style="bold"),
+            _set_kinds_table(report),
+            Text(),
+            Text("Conversations", style="bold"),
+            _conversations_table(report, shown, bar_width),
+        ]
+        if len(shown) < len(analysed):
+            parts.append(
+                Text(
+                    f"Showing the {len(shown)} largest of {len(analysed)}.",
+                    style="dim",
+                )
+            )
+        parts += [
+            Text(),
+            Text("Tokens per message", style="bold"),
+            _message_matrix(shown, max_positions),
+            Text(),
+            Text("By role", style="bold"),
+            _roles_table(report),
+            Text(),
+            Text("By message position", style="bold"),
+            _positions_table(report, max_positions),
+            Text(),
+            Text("Largest messages", style="bold"),
+            _largest_messages_table(report),
+            Text(),
+            Text(
+                "A message includes its role header and the previous end-of-turn "
+                "marker; 'end' is the closing template and generation prompt. "
+                "Each conversation is a separate prompt: the KV-cache total is "
+                "the memory to hold all of their caches at once.",
+                style="dim",
+            ),
+        ]
+
+    for conversation in report.failed():
+        parts.append(
+            Text(f"✗ Error: {conversation.conversation_id}: {conversation.error}")
+        )
+    warned = sum(1 for c in analysed if c.warnings)
+    if warned:
+        parts.append(
+            Text(
+                f"⚠ Warning: {warned} conversation(s) have warnings; "
+                "see the JSON output."
+            )
+        )
+    return Group(*parts)
+
+
+def print_conversations(
+    report: Any, *, console: Console | None = None, **options: Any
+) -> None:
+    """Print a ``ConversationSetReport``; options go to ``render_conversations``."""
+    console = console or Console()
+    console.print(render_conversations(report, **options))
+
+
+def _conversation_summary(report: Any) -> Table:
+    table = Table.grid(padding=(0, 3))
+    table.add_column(style="dim")
+    table.add_column()
+    count = len(report.conversations)
+    failed = len(report.failed())
+    table.add_row(
+        "Conversations",
+        f"{count:,}" + (f" ({failed:,} failed)" if failed else ""),
+    )
+    table.add_row("Messages", f"{report.message_count:,}")
+    table.add_row("Total tokens", f"{report.total_tokens:,}")
+    per_conversation = report.conversation_tokens()
+    if per_conversation.count:
+        table.add_row("Per conversation", _distribution_text(per_conversation))
+        table.add_row("Per message", _distribution_text(report.message_tokens()))
+        largest = report.largest_conversation()
+        table.add_row(
+            "Largest conversation",
+            f"{largest.conversation_id}: {largest.total_tokens:,} tokens "
+            f"({largest.share:.1%} of all)",
+        )
+    table.add_row(
+        "KV cache, all (est.)",
+        f"{format_bytes(report.kv_cache_bytes)} ({report.kv_cache_dtype})",
+    )
+    return table
+
+
+def _distribution_text(d: Any) -> str:
+    return (
+        f"median {_stat(d.median)} · mean {_stat(d.mean)} · "
+        f"p90 {_stat(d.p90)} · max {d.max:,}"
+    )
+
+
+def _stat(value: float) -> str:
+    """A statistic with one decimal, without a trailing ``.0``."""
+    text = f"{value:,.1f}"
+    return text[:-2] if text.endswith(".0") else text
+
+
+def _set_kinds_table(report: Any) -> Table:
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Kind")
+    table.add_column("Tokens", justify="right")
+    table.add_column("Share", justify="right")
+    total = report.total_tokens
+    for kind, tokens in report.tokens_by_kind().items():
+        if tokens:
+            share = tokens / total if total else 0.0
+            table.add_row(_swatch(kind), f"{tokens:,}", f"{share:.1%}")
+    return table
+
+
+def _kind_bar(by_kind: dict[str, int], tokens: int, largest: int, width: int) -> Text:
+    cells = round(tokens / largest * width) if largest else 0
+    if tokens and not cells:
+        cells = 1
+    allocation = allocate_cells(by_kind, cells)
+    bar = Text()
+    for kind in TOKEN_KINDS:
+        style = KIND_STYLES[kind]
+        bar.append(style.glyph * allocation.get(kind, 0), style=style.color)
+    return bar
+
+
+def _conversations_table(report: Any, shown: Sequence[Any], width: int) -> Table:
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Conversation", overflow="fold")
+    table.add_column("Msgs", justify="right")
+    table.add_column("Tokens", justify="right")
+    table.add_column("Share", justify="right")
+    table.add_column("Composition")
+    table.add_column("Largest message", overflow="fold")
+    show_kv = report.kv_cache_bytes is not None
+    if show_kv:
+        table.add_column("KV cache", justify="right")
+
+    largest = max((c.total_tokens or 0 for c in shown), default=0)
+    for c in shown:
+        top = c.largest_message
+        top_text = (
+            f"#{top.message_index} {top.role}: {top.tokens:,} ({top.share:.0%})"
+            if top
+            else "—"
+        )
+        row = [
+            c.conversation_id,
+            f"{c.message_count:,}",
+            f"{c.total_tokens:,}",
+            f"{c.share:.1%}",
+            _kind_bar(c.by_kind, c.total_tokens or 0, largest, width),
+            top_text,
+        ]
+        if show_kv:
+            row.append(format_bytes(c.kv_cache_bytes))
+        table.add_row(*row)
+    return table
+
+
+def _message_matrix(shown: Sequence[Any], max_positions: int) -> RenderableType:
+    positions = max((c.message_count for c in shown), default=0)
+    columns = min(positions, max_positions)
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Conversation", overflow="fold")
+    for index in range(columns):
+        table.add_column(f"#{index}", justify="right")
+    if positions > columns:
+        table.add_column("more", justify="right")
+    table.add_column("end", justify="right")
+
+    for c in shown:
+        tokens = {m.message_index: m for m in c.messages}
+        top = c.largest_message
+        cells = []
+        for index in range(columns):
+            entry = tokens.get(index)
+            if entry is None:
+                cells.append("")
+                continue
+            mark = "*" if top and index == top.message_index else ""
+            cells.append(
+                f"{entry.role[:1] if entry.role else '?'} {entry.tokens:,}{mark}"
+            )
+        if positions > columns:
+            rest = [
+                m
+                for m in c.messages
+                if m.message_index is not None and m.message_index >= columns
+            ]
+            star = "*" if top and top.message_index >= columns else ""
+            cells.append(f"{sum(m.tokens for m in rest):,}{star}" if rest else "")
+        cells.append(f"{c.closing_tokens:,}")
+        table.add_row(c.conversation_id, *cells)
+
+    caption = (
+        "Cells are role initial and tokens; * marks each conversation's "
+        "largest message."
+    )
+    if positions > columns:
+        caption += f" 'more' sums messages #{columns} and later."
+    return Group(table, Text(caption, style="dim"))
+
+
+def _roles_table(report: Any) -> Table:
+    analysed = len([c for c in report.analysed() if c.largest_message])
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Role")
+    table.add_column("Messages", justify="right")
+    table.add_column("Tokens", justify="right")
+    table.add_column("Share", justify="right")
+    table.add_column("Median", justify="right")
+    table.add_column("Mean", justify="right")
+    table.add_column("Max", justify="right")
+    table.add_column("Largest in", justify="right")
+    table.add_column("By kind", overflow="fold")
+    for entry in report.by_role():
+        d = entry.distribution
+        table.add_row(
+            entry.role,
+            f"{entry.messages:,}",
+            f"{entry.tokens:,}",
+            f"{entry.share:.1%}",
+            _stat(d.median),
+            _stat(d.mean),
+            f"{d.max:,}",
+            f"{entry.largest_in:,} of {analysed:,}",
+            _kinds_text(entry.by_kind),
+        )
+    return table
+
+
+def _positions_table(report: Any, max_positions: int) -> RenderableType:
+    positions = report.by_position()
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Msg", justify="right")
+    table.add_column("Roles")
+    table.add_column("Count", justify="right")
+    table.add_column("Median", justify="right")
+    table.add_column("Mean", justify="right")
+    table.add_column("Max", justify="right")
+    table.add_column("Largest in", justify="right")
+    for entry in positions[:max_positions]:
+        d = entry.distribution
+        roles = ", ".join(
+            f"{role} {count}" if len(entry.roles) > 1 else role
+            for role, count in entry.roles.items()
+        )
+        table.add_row(
+            f"#{entry.message_index}",
+            roles,
+            f"{d.count:,}",
+            _stat(d.median),
+            _stat(d.mean),
+            f"{d.max:,}",
+            f"{entry.largest_in:,}",
+        )
+    if len(positions) > max_positions:
+        return Group(
+            table,
+            Text(
+                f"{len(positions) - max_positions} more positions in the JSON output.",
+                style="dim",
+            ),
+        )
+    return table
+
+
+def _largest_messages_table(report: Any) -> Table:
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Conversation", overflow="fold")
+    table.add_column("Msg", justify="right")
+    table.add_column("Role")
+    table.add_column("Tokens", justify="right")
+    table.add_column("Of its conversation", justify="right")
+    table.add_column("By kind", overflow="fold")
+    for entry in report.largest_messages():
+        m = entry.message
+        table.add_row(
+            entry.conversation_id,
+            f"#{m.message_index}",
+            m.role or "?",
+            f"{m.tokens:,}",
+            f"{m.share:.1%}",
+            _kinds_text(m.by_kind),
+        )
+    return table
+
+
+def _kinds_text(by_kind: dict[str, int]) -> str:
+    return ", ".join(
+        f"{kind} {by_kind[kind]:,}" for kind in TOKEN_KINDS if by_kind.get(kind)
+    )

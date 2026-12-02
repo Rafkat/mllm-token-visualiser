@@ -11,6 +11,7 @@ The library distinguishes user text, modality positions, chat-template overhead,
 - Counts total, text, image, video, audio, and template tokens.
 - Uses each model family's processor and chat template.
 - Preserves interleaved multimodal content order.
+- Reports tokens per message and statistics across many conversations.
 - Excludes padding through the attention mask.
 - Estimates `input_ids` memory and decoder KV-cache memory.
 - Loads processor/configuration metadata rather than full model weights.
@@ -354,6 +355,59 @@ Video tokens with defaults (1280×720 at 24 fps; frames sampled in parentheses; 
 
 Qwen3-VL samples more frames for longer videos but stops growing at about 12,000 tokens, while Qwen3-Omni grows linearly. Gemma 4 always samples 32 frames, and MiniCPM-o caps at 64. For audio, Gemma 4 E4B stops at 750 tokens (30 s), while the 12B processor keeps adding 25 tokens per second.
 
+## Conversation sets
+
+`mllm-tokens conversations` analyses many conversations with one model and reports statistics across them and per message inside each one: which conversations and which messages take the most tokens, the distribution of tokens per conversation and per message, totals by role, and the average message at each position.
+
+```bash
+mllm-tokens conversations google/gemma-4-e4b-it examples/assets/conversations.jsonl
+mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct chats/ -o chats.html
+```
+
+Input is one or more `.jsonl` files (one conversation per line), `.json` files (one conversation, a list of them, or `{"conversations": [...]}`), or directories of them. A conversation is a list of messages in the `--messages` format, or `{"id": ..., "messages": [...]}`; without an `id` it is named after the file (`chats:3` for the third conversation of `chats.jsonl`). Each conversation is a separate prompt with its own context: totals add the prompts up, and the summed KV cache is the memory to hold all of their caches at once. A conversation that fails is reported as an error and the rest are still analysed.
+
+Formats are `table` (default; `--top N` limits the tables to the N largest conversations), `json`, `csv` (one row per conversation), `messages-csv` (one row per message of every conversation), and `html`: stacked bars per conversation that open into per-message bars, a conversation × message heatmap marking each conversation's largest message, the average message by position, and per-role totals, each with a table view. Output for `examples/assets/conversations.jsonl` (processor and config files only, transformers 5.14.1; column widths shortened):
+
+```text
+Conversations          5
+Messages               17
+Total tokens           3,900
+Per conversation       median 575 · mean 780 · p90 1,614 · max 2,262
+Per message            median 15 · mean 227.9 · p90 583 · max 2,217
+Largest conversation   video-follow-up: 2,262 tokens (58.0% of all)
+KV cache, all (est.)   137.27 MiB (bfloat16)
+
+Tokens per message
+  Conversation             #0        #1       #2      #3      #4     #5    end
+  video-follow-up    u 2,217*      a 15     u 11    a 14                     5
+  transcribe           u 637*                                                5
+  two-images           u 547*      a 11     u 12                             5
+  image-qa               s 11    u 280*     a 17                             5
+  text-only              s 10      u 15    a 38*    u 13    a 20    u 7      5
+
+By role
+  Role         Messages    Tokens    Share    Median     Mean      Max    Largest in
+  system              2        21     0.5%      10.5     10.5       11        0 of 5
+  user                9     3,739    95.9%        15    415.4    2,217        4 of 5
+  assistant           6       115     2.9%        16     19.2       38        1 of 5
+```
+
+In Python:
+
+```python
+from mllm_tokens import Analyzer, analyze_conversations, load_conversations
+
+analyzer = Analyzer.from_pretrained("google/gemma-4-e4b-it")
+stats = analyze_conversations(analyzer, load_conversations("chats.jsonl"))
+stats.conversation_tokens()  # Distribution: count, total, min, mean, median, p90, max
+stats.by_role(), stats.by_position(), stats.largest_messages(5)
+stats.conversations[0].messages  # MessageTokens per message
+stats.messages_csv()
+stats.save_html("chats.html")
+```
+
+`analyze_conversations` also accepts a dict of ID to messages or a list of message lists.
+
 ## Interleaved multimodal input
 
 Content order is preserved:
@@ -528,6 +582,12 @@ from mllm_tokens import (
     Text,
     Video,
     analyze,
+    analyze_conversations,
+    load_conversations,
+    Conversation,
+    ConversationSetReport,
+    ConversationStats,
+    Distribution,
     MediaDetail,
     MessageTokens,
     TokenReport,
@@ -655,6 +715,7 @@ The printed path should be inside `test_project/.venv/.../site-packages/`.
 - [x] Add NVIDIA Nemotron support after selecting and validating the target multimodal checkpoint family
 - [ ] Add a separate streaming-analysis track for incremental MLLM inputs and outputs
 - [x] Report tokens per message across a conversation
+- [x] Statistics across many conversations and per message inside each
 - [x] Token growth curves over image size and video or audio duration
 - [ ] Report token growth per streaming chunk or turn
 - [ ] Estimate KV-cache growth and retained context during streaming inference

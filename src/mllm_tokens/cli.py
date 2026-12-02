@@ -1,4 +1,5 @@
-"""Command-line interface: ``mllm-tokens analyze`` and ``mllm-tokens compare``.
+"""Command-line interface: ``mllm-tokens analyze``, ``compare``, ``conversations``,
+and ``sweep``.
 
 Content is given as positional arguments in conversation order. Each argument
 is ``image:PATH``, ``video:PATH``, ``audio:PATH``, ``text:TEXT``, a path to an
@@ -9,6 +10,7 @@ conversation can instead be read from a JSON file with ``--messages``.
 """
 
 import json
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
@@ -48,6 +50,14 @@ class SweepFormat(StrEnum):
     table = "table"
     json = "json"
     csv = "csv"
+    html = "html"
+
+
+class ConversationsFormat(StrEnum):
+    table = "table"
+    json = "json"
+    csv = "csv"
+    messages_csv = "messages-csv"
     html = "html"
 
 
@@ -210,6 +220,100 @@ def compare(
         _print_comparison(results, rows, output)
 
     if all(row["error"] for row in rows):
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def conversations(
+    model: Annotated[str, typer.Argument(help="Hugging Face model ID or path.")],
+    paths: Annotated[
+        list[Path],
+        typer.Argument(
+            help=(
+                "Conversation files: .jsonl (one conversation per line), .json "
+                "(one conversation or a list of them), or directories of them."
+            ),
+            show_default=False,
+        ),
+    ],
+    output_format: Annotated[
+        ConversationsFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    top: Annotated[
+        int,
+        typer.Option(
+            "--top",
+            min=0,
+            help="Table format: show the N largest conversations (0 for all).",
+        ),
+    ] = 20,
+    trust_remote_code: RemoteCodeOpt = False,
+    kv_dtype: DtypeOpt = "bfloat16",
+    generation_prompt: GenerationOpt = True,
+) -> None:
+    """Statistics across many conversations and per message inside each one.
+
+    Each conversation is analysed separately with one model. A conversation
+    that fails is reported as an error; the others are still analysed.
+    """
+    from mllm_tokens.analyzer import Analyzer
+    from mllm_tokens.conversations import analyze_conversations, load_conversations
+
+    try:
+        items = load_conversations(*paths)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+
+    analyzer = Analyzer.from_pretrained(model, trust_remote_code=trust_remote_code)
+    total = len(items)
+    done = 0
+
+    def progress(stats) -> None:
+        nonlocal done
+        done += 1
+        status = "error" if stats.error else f"{stats.total_tokens:,} tokens"
+        typer.echo(f"[{done}/{total}] {stats.conversation_id}: {status}", err=True)
+
+    report = analyze_conversations(
+        analyzer,
+        items,
+        add_generation_prompt=generation_prompt,
+        kv_cache_dtype=kv_dtype,
+        on_conversation=progress,
+    )
+    report = replace(report, model_id=model)
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {
+        ".json": ConversationsFormat.json,
+        ".csv": ConversationsFormat.csv,
+        ".html": ConversationsFormat.html,
+        ".htm": ConversationsFormat.html,
+    }.get(suffix, ConversationsFormat.table)
+    if fmt is ConversationsFormat.table:
+        console = _file_console(output) if output else Console()
+        try:
+            report.show(console=console, top=top)
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    else:
+        renderers = {
+            ConversationsFormat.json: report.to_json,
+            ConversationsFormat.csv: report.conversations_csv,
+            ConversationsFormat.messages_csv: report.messages_csv,
+            ConversationsFormat.html: report.to_html,
+        }
+        _emit(renderers[fmt](), output)
+
+    if not report.analysed():
         raise typer.Exit(code=1)
 
 
@@ -431,53 +535,16 @@ def _messages_from_arguments(content: list[str]) -> list[Message]:
 
 def load_messages(path: Path) -> list[Message]:
     """Read a conversation from a chat-format JSON file."""
+    from mllm_tokens.conversations import parse_messages
+
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise typer.BadParameter(f"cannot read {path}: {error}") from None
-    if isinstance(data, dict):
-        data = data.get("messages")
-    if not isinstance(data, list) or not data:
-        raise typer.BadParameter(f"{path}: expected a non-empty list of messages")
-
-    messages = []
-    for number, entry in enumerate(data):
-        where = f"{path}: message {number}"
-        if not isinstance(entry, dict) or not isinstance(entry.get("role"), str):
-            raise typer.BadParameter(f"{where}: needs a string 'role'")
-        content = entry.get("content")
-        if isinstance(content, str):
-            content = [{"type": "text", "text": content}]
-        if not isinstance(content, list) or not content:
-            raise typer.BadParameter(f"{where}: needs non-empty 'content'")
-        items = tuple(_content_item(item, path.parent, where) for item in content)
-        messages.append(Message(entry["role"], items))
-    return messages
-
-
-def _content_item(item: object, base: Path, where: str) -> Text | Image | Video | Audio:
-    if isinstance(item, str):
-        return Text(item)
-    if not isinstance(item, dict) or item.get("type") not in PREFIXES:
-        raise typer.BadParameter(
-            f"{where}: each item needs 'type' text, image, video, or audio"
-        )
-
-    kind = item["type"]
-    if kind == "text":
-        if not isinstance(item.get("text"), str):
-            raise typer.BadParameter(f"{where}: text item needs 'text'")
-        return Text(item["text"])
-
-    value = item.get("path", item.get(kind))
-    if not isinstance(value, str):
-        raise typer.BadParameter(f"{where}: {kind} item needs 'path'")
-    path = Path(value).expanduser()
-    if not path.is_absolute():
-        path = base / path
-    if not path.is_file():
-        raise typer.BadParameter(f"{where}: {kind} file not found: {path}")
-    return PREFIXES[kind](path)
+    try:
+        return parse_messages(data, path.parent, str(path))
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
 
 
 def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
