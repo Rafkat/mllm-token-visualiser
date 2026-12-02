@@ -88,6 +88,31 @@ class MediaDetail:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageTokens:
+    """Tokens of one message, or of the conversation's closing template.
+
+    A message owns its items' positions and the template positions between
+    the previous message's last item and its own last item: its role header
+    and the previous message's end-of-turn marker. ``message_index`` is
+    ``None`` for the positions after the last message's last item (its
+    end-of-turn marker and the generation prompt). Content counts are exact;
+    the split of template tokens at message boundaries follows this rule and
+    can differ from where a chat template ends one turn by a few tokens.
+    ``start``/``end`` are ``None`` when the report has no spans; template
+    tokens then all go to the closing entry.
+    """
+
+    message_index: int | None
+    role: str | None
+    tokens: int
+    by_kind: dict[str, int]
+    share: float
+    kv_cache_bytes: int | None = None
+    start: int | None = None
+    end: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TokenReport:
     model_id: str
 
@@ -150,6 +175,92 @@ class TokenReport:
             for kind, tokens in self.tokens_by_kind().items()
         }
 
+    def tokens_by_message(self) -> tuple[MessageTokens, ...]:
+        """Per-message token counts, in conversation order (see MessageTokens).
+
+        The entries' ``tokens`` add up to ``total_tokens``. KV-cache bytes are
+        split in proportion to token counts, like ``kv_cache_bytes_by_kind``.
+        """
+        roles = {s.message_index: s.role for s in self.segments}
+        roles |= {
+            span.message_index: span.role
+            for span in self.spans
+            if span.message_index is not None and span.role is not None
+        }
+        if self.spans:
+            entries = self._message_regions(roles)
+        else:
+            entries = self._messages_from_segments(roles)
+
+        total = self.total_tokens
+        result = []
+        for index, role, by_kind, start, end in entries:
+            tokens = sum(by_kind.values())
+            if index is None and tokens == 0:
+                continue
+            kv = None
+            if self.kv_cache_bytes is not None:
+                kv = self.kv_cache_bytes * tokens // total if total else 0
+            result.append(
+                MessageTokens(
+                    message_index=index,
+                    role=role,
+                    tokens=tokens,
+                    by_kind=by_kind,
+                    share=tokens / total if total else 0.0,
+                    kv_cache_bytes=kv,
+                    start=start,
+                    end=end,
+                )
+            )
+        return tuple(result)
+
+    def _message_regions(self, roles: dict[int, str]) -> list[tuple]:
+        last_end: dict[int, int] = {}
+        for span in self.spans:
+            if span.message_index is not None:
+                last_end[span.message_index] = max(
+                    span.end, last_end.get(span.message_index, 0)
+                )
+
+        regions, start = [], 0
+        for index in sorted(roles):
+            end = last_end.get(index)
+            if end is None:  # no positions, e.g. an empty message
+                regions.append((index, roles[index], start, start))
+                continue
+            regions.append((index, roles[index], start, end))
+            start = end
+        regions.append((None, None, start, self.spans[-1].end))
+
+        entries = []
+        for index, role, region_start, region_end in regions:
+            by_kind = dict.fromkeys(TOKEN_KINDS, 0)
+            for span in self.spans:
+                overlap = min(span.end, region_end) - max(span.start, region_start)
+                if overlap > 0:
+                    by_kind[span.kind] = by_kind.get(span.kind, 0) + overlap
+            entries.append((index, role, by_kind, region_start, region_end))
+        return entries
+
+    def _messages_from_segments(self, roles: dict[int, str]) -> list[tuple]:
+        entries = []
+        content = dict.fromkeys(TOKEN_KINDS, 0)
+        for index in sorted(roles):
+            by_kind = dict.fromkeys(TOKEN_KINDS, 0)
+            for segment in self.segments:
+                if segment.message_index == index:
+                    by_kind[segment.modality] += segment.tokens
+                    content[segment.modality] += segment.tokens
+            entries.append((index, roles[index], by_kind, None, None))
+
+        rest = {
+            kind: max(0, tokens - content[kind])
+            for kind, tokens in self.tokens_by_kind().items()
+        }
+        entries.append((None, None, rest, None, None))
+        return entries
+
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
 
@@ -163,6 +274,9 @@ class TokenReport:
                 "tokens_by_kind": self.tokens_by_kind(),
                 "token_shares": self.token_shares(),
                 "kv_cache_bytes_by_kind": self.kv_cache_bytes_by_kind(),
+                "tokens_by_message": [
+                    asdict(entry) for entry in self.tokens_by_message()
+                ],
             },
             "field_accuracy": FIELD_ACCURACY,
         }
@@ -173,6 +287,23 @@ class TokenReport:
         return _to_csv(
             ("message_index", "content_index", "role", "modality", "tokens"),
             (asdict(segment) for segment in self.segments),
+        )
+
+    def messages_csv(self) -> str:
+        """One row per message (see ``tokens_by_message``)."""
+        columns = (
+            "message_index",
+            "role",
+            "tokens",
+            "share",
+            *TOKEN_KINDS,
+            "kv_cache_bytes",
+            "start",
+            "end",
+        )
+        return _to_csv(
+            columns,
+            ({**asdict(entry), **entry.by_kind} for entry in self.tokens_by_message()),
         )
 
     def spans_csv(self) -> str:

@@ -16,6 +16,21 @@ behaviour).
   "Token spans unavailable" warning. Audio counts were already correct. The
   KV-cache estimate matches a real `DynamicCache` for the 12B layout.
 
+### Added
+
+- Per-message statistics: `TokenReport.tokens_by_message()` returns a
+  `MessageTokens` entry per message (tokens, share, breakdown by kind,
+  KV-cache share, positions) plus one for the closing template and generation
+  prompt, and `messages_csv()` exports them. A message owns its role header and
+  the previous end-of-turn marker. `to_json()` includes them under
+  `derived.tokens_by_message`.
+- The terminal view and HTML report show a Messages section, with the largest
+  message, for conversations with at least two messages.
+- Command line: `system:`, `user:`, and `assistant:` arguments start new
+  messages, `--messages FILE.json` reads a whole conversation, `-f
+  messages-csv` writes one row per message, and `compare` adds a tokens-per-
+  message table.
+
 ## [0.8.0] - 2026-12-02
 
 ### Fixed

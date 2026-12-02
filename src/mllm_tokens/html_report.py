@@ -129,6 +129,23 @@ def _payload(report: TokenReport, *, embed_media: bool, max_spans: int) -> dict:
             for kind in TOKEN_KINDS
         ],
         "items": items,
+        "messages": [
+            {
+                "message": entry.message_index,
+                "role": entry.role,
+                "tokens": entry.tokens,
+                "share": entry.share,
+                "by_kind": entry.by_kind,
+                "kv_cache": (
+                    None
+                    if entry.kv_cache_bytes is None
+                    else format_bytes(entry.kv_cache_bytes)
+                ),
+                "start": entry.start,
+                "end": entry.end,
+            }
+            for entry in report.tokens_by_message()
+        ],
         "spans": [
             [
                 span.start,
