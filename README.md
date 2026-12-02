@@ -179,7 +179,7 @@ Removing every special token would also remove genuine modality positions, while
 
 - Python `>=3.11,<3.15`
 - PyTorch 2.13 or later
-- Transformers `>=5.2,<5.15` (newer versions break the Gemma 4 adapter; support is planned)
+- Transformers `>=5.2,<6`
 - PyAV 18 or later for Nemotron and MiniCPM-o video decoding
 - FFmpeg shared libraries for processor paths that decode audio or video through TorchCodec
 
@@ -287,13 +287,13 @@ mllm-tokens compare examples/assets/video_sample.mp4 "Describe the video." \
 
 Other options: `--trust-remote-code` (MiniCPM-o and Nemotron processors), `--kv-dtype`, `--no-generation-prompt`, and `--embed-media` for HTML. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
 
-Output of the `compare` command above with the 25 s sample video (processor and config files only, transformers 5.14.1):
+Output of the `compare` command above with the 25 s sample video (processor and config files only; transformers 5.14.1 and 5.24.1 give the same output):
 
 ```text
 Tokens by kind
  Model                                               Total  Text   Video  Template  KV cache (est.)  Warnings
  Qwen/Qwen3-VL-8B-Instruct                          11,429     4  11,200       225         1.57 GiB         0
- google/gemma-4-e4b-it                               2,220     4   1,920       296       182.11 MiB         0
+ google/gemma-4-e4b-it                               2,220     4   1,920       296        54.65 MiB         0
  nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8  13,971     5  13,056       910        81.86 MiB       ⚠ 1
 ```
 
@@ -438,6 +438,14 @@ For a conventional decoder transformer, the approximate cache cost per active co
 ```
 
 The factor `2` represents keys and values. Query heads are not used because queries are not retained in the KV cache.
+
+Gemma 4 layers differ, so its estimate is summed layer by layer, following `Gemma4TextAttention` and transformers' `DynamicCache`:
+
+- Full-attention layers use `global_head_dim` (512) and, when `attention_k_eq_v` is set, `num_global_key_value_heads`.
+- The last `num_kv_shared_layers` layers reuse earlier layers' keys and values and add nothing (E2B: 20 of 35, E4B: 18 of 42).
+- Sliding-window layers keep at most `sliding_window - 1` positions.
+
+This matches the bytes held by a real `DynamicCache` exactly: we checked E2B, E4B, 26B-A4B, and 31B layouts with transformers 5.14.1 and 5.24.1. Because the total no longer grows linearly, `kv_cache_bytes_per_token` is the average over the analysed context, and `kv_cache_bytes_by_kind()` splits the total in proportion to token counts.
 
 ## Segments
 

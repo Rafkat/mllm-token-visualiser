@@ -85,7 +85,14 @@ class ModelAdapter(ABC):
             total_tokens - text_tokens - image_tokens - video_tokens - audio_tokens
         )
 
-        kv_bytes_per_token = self._kv_cache_bytes_per_token(kv_cache_dtype)
+        kv_cache_bytes = self._kv_cache_bytes(total_tokens, kv_cache_dtype)
+        # The average over this context; equal to the per-layer rate for
+        # uniform decoders.
+        kv_bytes_per_token = (
+            kv_cache_bytes // total_tokens
+            if total_tokens
+            else self._kv_cache_bytes_per_token(kv_cache_dtype)
+        )
 
         all_warnings = list(warnings)
         spans: tuple[TokenSpan, ...] = ()
@@ -113,7 +120,7 @@ class ModelAdapter(ABC):
             audio_tokens=audio_tokens,
             template_tokens=template_tokens,
             token_id_bytes=input_ids.numel() * input_ids.element_size(),
-            kv_cache_bytes=total_tokens * kv_bytes_per_token,
+            kv_cache_bytes=kv_cache_bytes,
             kv_cache_bytes_per_token=kv_bytes_per_token,
             segments=tuple(segments),
             spans=spans,
@@ -231,6 +238,20 @@ class ModelAdapter(ABC):
 
         return metadata
 
+    def _kv_cache_bytes(self, total_tokens: int, dtype: str) -> int:
+        """Estimate decoder KV-cache bytes for ``total_tokens`` positions.
+
+        Uniform decoders grow linearly. Adapters for models whose layers
+        differ (sliding windows, shared KV) override this.
+        """
+        return total_tokens * self._kv_cache_bytes_per_token(dtype)
+
+    @staticmethod
+    def _dtype_bytes(dtype: str) -> int:
+        if dtype not in DTYPE_BYTES:
+            raise ValueError(f"Unsupported KV-cache dtype: {dtype}")
+        return DTYPE_BYTES[dtype]
+
     def _kv_cache_bytes_per_token(self, dtype: str) -> int:
         """Estimate decoder KV-cache bytes per active context position.
 
@@ -247,8 +268,7 @@ class ModelAdapter(ABC):
         )
 
     def _kv_cache_dimensions(self, dtype: str) -> dict[str, int]:
-        if dtype not in DTYPE_BYTES:
-            raise ValueError(f"Unsupported KV-cache dtype: {dtype}")
+        dtype_bytes = self._dtype_bytes(dtype)
 
         config = self._kv_cache_config()
         num_attention_heads = config.num_attention_heads
@@ -260,7 +280,7 @@ class ModelAdapter(ABC):
             "head_dim": getattr(
                 config, "head_dim", config.hidden_size // num_attention_heads
             ),
-            "dtype_bytes": DTYPE_BYTES[dtype],
+            "dtype_bytes": dtype_bytes,
         }
 
         if not all(isinstance(value, int) for value in dims.values()):

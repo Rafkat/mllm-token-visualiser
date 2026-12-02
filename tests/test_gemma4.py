@@ -5,7 +5,11 @@ import pytest
 import torch
 
 from mllm_tokens import Audio, Image, Message, Text, TokenSegment, Video
-from mllm_tokens.adapters.gemma4 import Gemma4Adapter
+from mllm_tokens.adapters.gemma4 import (
+    Gemma4Adapter,
+    _patches_per_item,
+    gemma4_kv_layers,
+)
 
 WITH_AUDIO = SimpleNamespace(audio_config=SimpleNamespace(model_type="gemma4_audio"))
 WITHOUT_AUDIO = SimpleNamespace(audio_config=None)
@@ -45,7 +49,7 @@ def make_processor(media: str = "all") -> Mock:
 
 def make_adapter(model_id: str, config, media: str = "audio") -> Gemma4Adapter:
     adapter = Gemma4Adapter(model_id, make_processor(media), config)
-    adapter._kv_cache_bytes_per_token = Mock(return_value=1024)
+    adapter._kv_cache_bytes = Mock(side_effect=lambda total, dtype: total * 1024)
     return adapter
 
 
@@ -132,3 +136,150 @@ def test_fallback_warning_only_appears_with_audio_input() -> None:
     report = adapter.analyze([Message.user(Text("Hello"))])
 
     assert FALLBACK_WARNING not in report.warnings
+
+
+# Gemma 4 KV-cache layouts, from the checkpoints' config.json (text_config).
+def e4b_text_config(**overrides):
+    values = {
+        "num_hidden_layers": 42,
+        "layer_types": (["sliding_attention"] * 5 + ["full_attention"]) * 7,
+        "num_kv_shared_layers": 18,
+        "num_attention_heads": 8,
+        "num_key_value_heads": 2,
+        "num_global_key_value_heads": None,
+        "attention_k_eq_v": False,
+        "head_dim": 256,
+        "global_head_dim": 512,
+        "sliding_window": 512,
+    }
+    return SimpleNamespace(**(values | overrides))
+
+
+def gemma31b_text_config():
+    return e4b_text_config(
+        num_hidden_layers=60,
+        layer_types=(["sliding_attention"] * 5 + ["full_attention"]) * 10,
+        num_kv_shared_layers=0,
+        num_attention_heads=32,
+        num_key_value_heads=16,
+        num_global_key_value_heads=4,
+        attention_k_eq_v=True,
+        sliding_window=1024,
+    )
+
+
+def kv_adapter(text_config) -> Gemma4Adapter:
+    return Gemma4Adapter(
+        "google/gemma-4", Mock(), SimpleNamespace(text_config=text_config)
+    )
+
+
+def test_e4b_kv_layers_skip_shared_layers_and_use_global_head_dim() -> None:
+    layers = gemma4_kv_layers(e4b_text_config(), dtype_bytes=2)
+    cached = [layer for layer in layers if not layer.shared]
+
+    # The last 18 of 42 layers reuse earlier caches; 4 of the first 24 are full.
+    assert len(cached) == 24
+    assert sum(layer.window is None for layer in cached) == 4
+    full = next(layer for layer in cached if layer.window is None)
+    sliding = next(layer for layer in cached if layer.window is not None)
+    assert (full.head_dim, full.num_key_value_heads, full.bytes_per_position) == (
+        512,
+        2,
+        4096,
+    )
+    assert (sliding.head_dim, sliding.bytes_per_position, sliding.window) == (
+        256,
+        2048,
+        512,
+    )
+
+
+def test_e4b_kv_bytes_cap_sliding_layers_at_window() -> None:
+    adapter = kv_adapter(e4b_text_config())
+
+    # Short context: every cached layer grows.
+    assert adapter._kv_cache_bytes_per_token("bfloat16") == 4 * 4096 + 20 * 2048
+    assert adapter._kv_cache_bytes(100, "bfloat16") == 100 * 57344
+    # Long context: sliding layers keep sliding_window - 1 = 511 positions.
+    assert adapter._kv_cache_bytes(2220, "bfloat16") == (
+        4 * 4096 * 2220 + 20 * 2048 * 511
+    )
+
+
+def test_31b_full_layers_use_global_key_value_heads() -> None:
+    adapter = kv_adapter(gemma31b_text_config())
+
+    # 10 full layers: 4 KV heads x 512; 50 sliding layers: 16 KV heads x 256.
+    assert adapter._kv_cache_bytes_per_token("bfloat16") == (
+        10 * 2 * 4 * 512 * 2 + 50 * 2 * 16 * 256 * 2
+    )
+    assert adapter._kv_cache_bytes(100_000, "bfloat16") == (
+        10 * 8192 * 100_000 + 50 * 16384 * 1023
+    )
+    dims = adapter._kv_cache_dimensions("bfloat16")
+    assert dims == {
+        "cached_layers": 60,
+        "kv_shared_layers": 0,
+        "dtype_bytes": 2,
+        "full_attention_layers": 10,
+        "full_head_dim": 512,
+        "full_num_key_value_heads": 4,
+        "sliding_attention_layers": 50,
+        "sliding_head_dim": 256,
+        "sliding_num_key_value_heads": 16,
+        "sliding_window": 1024,
+    }
+
+
+class PerLayer(SimpleNamespace):
+    pass
+
+
+def test_per_layer_config_of_new_transformers_matches_global_fields() -> None:
+    # transformers >= 5.15 resolves per-layer values and refuses head_dim.
+    old = e4b_text_config()
+    new = e4b_text_config(
+        per_layer_config=[
+            PerLayer(
+                head_dim=512 if kind == "full_attention" else 256,
+                num_key_value_heads=2,
+            )
+            for kind in old.layer_types
+        ],
+        kv_sharing_modes=[None] * 24 + ["reuse"] * 18,
+    )
+    del new.head_dim, new.global_head_dim, new.num_global_key_value_heads
+
+    assert gemma4_kv_layers(new, 2) == gemma4_kv_layers(old, 2)
+
+
+def test_report_kv_fields_use_layer_aware_total() -> None:
+    adapter = make_adapter("google/gemma-4-e4b-it", WITH_AUDIO)
+    adapter.config.text_config = e4b_text_config()
+    del adapter._kv_cache_bytes  # use the real per-layer estimate
+
+    report = adapter.analyze(AUDIO_MESSAGE)
+
+    total = report.total_tokens
+    assert report.kv_cache_bytes == 57344 * total  # 60 tokens: below the window
+    assert report.kv_cache_bytes_per_token == 57344
+    assert sum(report.kv_cache_bytes_by_kind().values()) == report.kv_cache_bytes
+    assert report.metadata["kv_cache"]["cached_layers"] == 24
+
+
+@pytest.mark.parametrize(
+    ("rows", "frames", "expected"),
+    [
+        # transformers <= 5.18: [videos, frames, patches, 2]
+        (torch.zeros((1, 3, 4, 2)), None, [(12, 3)]),
+        # transformers >= 5.19: frames of all videos concatenated
+        (torch.zeros((5, 4, 2)), torch.tensor([2, 3]), [(8, 2), (12, 3)]),
+    ],
+)
+def test_video_patches_per_item_handle_both_layouts(rows, frames, expected) -> None:
+    inputs = {"video_position_ids": rows}
+    if frames is not None:
+        inputs["num_frames_per_video"] = frames
+
+    assert _patches_per_item(inputs, "video") == expected

@@ -54,7 +54,8 @@ def test_report_is_immutable() -> None:
 
 
 def test_breakdowns_by_kind() -> None:
-    report = make_report()
+    # Consistent estimate: 100 tokens x 1024 bytes.
+    report = make_report(kv_cache_bytes=100 * 1024)
 
     assert report.tokens_by_kind() == {
         "text": 10,
