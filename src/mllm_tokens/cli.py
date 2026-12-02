@@ -44,6 +44,19 @@ class CompareFormat(StrEnum):
     csv = "csv"
 
 
+class SweepFormat(StrEnum):
+    table = "table"
+    json = "json"
+    csv = "csv"
+    html = "html"
+
+
+class SweepModalityArg(StrEnum):
+    image = "image"
+    video = "video"
+    audio = "audio"
+
+
 app = typer.Typer(
     help="Token accounting for multimodal language models.",
     no_args_is_help=True,
@@ -198,6 +211,158 @@ def compare(
 
     if all(row["error"] for row in rows):
         raise typer.Exit(code=1)
+
+
+@app.command()
+def sweep(
+    modality: Annotated[
+        SweepModalityArg, typer.Argument(help="What to grow: image, video, or audio.")
+    ],
+    models: Annotated[
+        list[str],
+        typer.Option("--model", "-m", help="Model to analyse; repeat for each model."),
+    ],
+    sizes: Annotated[
+        str | None,
+        typer.Option(
+            "--sizes",
+            help="Image sizes, comma-separated WIDTHxHEIGHT "
+            "(default 256x256 to 2048x2048).",
+        ),
+    ] = None,
+    seconds: Annotated[
+        str | None,
+        typer.Option(
+            "--seconds",
+            help="Video or audio seconds, comma-separated (default 5,10,20,30,60,120).",
+        ),
+    ] = None,
+    video_size: Annotated[
+        str, typer.Option("--video-size", help="Video frame size, WIDTHxHEIGHT.")
+    ] = "1280x720",
+    fps: Annotated[int, typer.Option("--fps", min=1, help="Video frame rate.")] = 24,
+    prompt: Annotated[
+        str, typer.Option("--prompt", help="Text sent after the media.")
+    ] = "Describe this.",
+    output_format: Annotated[
+        SweepFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    trust_remote_code: RemoteCodeOpt = False,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Show how tokens grow with image size or video/audio duration.
+
+    Synthetic inputs are generated, so no media files are needed. Each input
+    is analysed with every model; a model that fails is shown as errors.
+    """
+    from mllm_tokens.sweep import DEFAULT_IMAGE_SIZES, DEFAULT_SECONDS, parse_size
+    from mllm_tokens.sweep import sweep as run_sweep
+
+    kind = modality.value
+    try:
+        size_list = (
+            [parse_size(v) for v in sizes.split(",")] if sizes else DEFAULT_IMAGE_SIZES
+        )
+        frame_size = parse_size(video_size)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    try:
+        second_list = (
+            [float(v) for v in seconds.split(",")] if seconds else DEFAULT_SECONDS
+        )
+    except ValueError:
+        raise typer.BadParameter(f"invalid --seconds {seconds!r}") from None
+    if any(value <= 0 for value in second_list):
+        raise typer.BadParameter("durations must be positive", param_hint="--seconds")
+
+    def progress(point) -> None:
+        status = "error" if point.error else f"{point.media_tokens:,} {kind} tokens"
+        typer.echo(f"{point.model_id}, {point.label}: {status}", err=True)
+
+    result = run_sweep(
+        models,
+        kind,
+        sizes=size_list,
+        seconds=second_list,
+        video_size=frame_size,
+        fps=fps,
+        prompt=prompt,
+        kv_cache_dtype=kv_dtype,
+        trust_remote_code=trust_remote_code,
+        on_point=progress,
+    )
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {
+        ".json": SweepFormat.json,
+        ".csv": SweepFormat.csv,
+        ".html": SweepFormat.html,
+        ".htm": SweepFormat.html,
+    }.get(suffix, SweepFormat.table)
+    if fmt is SweepFormat.table:
+        console = _file_console(output) if output else Console()
+        try:
+            for table in _sweep_tables(result):
+                console.print(table)
+                console.print()
+            for point in result.points:
+                if point.error:
+                    console.print(
+                        f"✗ Error: {point.model_id}, {point.label}: {point.error}"
+                    )
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    else:
+        renderers = {
+            SweepFormat.json: result.to_json,
+            SweepFormat.csv: result.to_csv,
+            SweepFormat.html: result.to_html,
+        }
+        _emit(renderers[fmt](), output)
+
+    if all(point.error for point in result.points):
+        raise typer.Exit(code=1)
+
+
+def _sweep_tables(result) -> list[Table]:
+    models = result.models()
+    kind = result.modality
+    tables = []
+    for title, cell in (
+        (f"{kind.capitalize()} tokens", _sweep_token_cell),
+        ("KV cache (est.), whole prompt", _sweep_kv_cell),
+    ):
+        table = Table(title=title, title_justify="left", box=None)
+        table.add_column("Input")
+        for model in models:
+            table.add_column(model, justify="right")
+        for label in result.labels():
+            table.add_row(
+                label, *(cell(result.point(model, label)) for model in models)
+            )
+        tables.append(table)
+    return tables
+
+
+def _sweep_token_cell(point) -> str:
+    if point is None or point.error:
+        return "error"
+    frames = f" ({point.frames} fr)" if point.frames is not None else ""
+    return f"{point.media_tokens:,}{frames}"
+
+
+def _sweep_kv_cell(point) -> str:
+    if point is None or point.error:
+        return "—"
+    return format_bytes(point.kv_cache_bytes)
 
 
 def parse_content(argument: str) -> Text | Image | Video | Audio:
