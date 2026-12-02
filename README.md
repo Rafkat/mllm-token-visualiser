@@ -159,6 +159,34 @@ report.spans_csv()  # one row per span
 
 `to_json()` includes `schema_version` and a `field_accuracy` map that labels each count as processor-exact, tokenizer-based, derived, or estimated.
 
+### Messages
+
+For conversations with several messages, `report.tokens_by_message()` gives each message's tokens, share, breakdown by kind, KV-cache share, and position range:
+
+```python
+for entry in report.tokens_by_message():
+    print(entry.message_index, entry.role, entry.tokens, f"{entry.share:.1%}")
+
+report.messages_csv()  # one row per message
+```
+
+A message owns its items and the template tokens between the previous message's last item and its own last item, which are its role header and the previous end-of-turn marker. The last entry (`message_index=None`) holds the tokens after the last message's last item: its end-of-turn marker and the generation prompt. The entries add up to `total_tokens`. Content counts are exact. Where one turn ends and the next begins inside the template between two messages follows this rule, so it can be a few tokens off from the chat template's own turn boundary. Reports without spans don't split template tokens: they all go to the last entry. KV-cache bytes are split in proportion to tokens, as in `kv_cache_bytes_by_kind()`.
+
+The terminal view and the HTML report add a Messages section when there are at least two messages. Output for `google/gemma-4-e4b-it` with `examples/assets/conversation.json` (column widths shortened):
+
+```text
+Messages
+  Msg  Role                Tokens  Share  Composition               By kind                               KV cache
+    0  system                  11   0.3%  █                         text 7, template 4                  246.57 KiB
+    1  user                   280   8.8%  █▓·                       text 6, image 266, template 8         6.13 MiB
+    2  assistant               17   0.5%  █                         text 12, template 5                 381.06 KiB
+    3  user                 2,219  69.6%  █▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒···  text 7, video 1,920, template 292    48.57 MiB
+    4  assistant               16   0.5%  █                         text 11, template 5                 358.65 KiB
+    5  user                   638  20.0%  █░░░░░·                   text 6, audio 625, template 7        13.97 MiB
+    —  after last message       5   0.2%  ·                         template 5                          112.08 KiB
+Largest: message 3 (user), 2,219 tokens, 69.6% of the sequence.
+```
+
 ## Why special-token filtering is not enough
 
 An MLLM context contains more than ordinary text tokens:
@@ -269,7 +297,7 @@ report.print_dict()
 
 ## Command line
 
-Installing the package adds `mllm-tokens` (also available as `python -m mllm_tokens`). Content is given in conversation order as positional arguments: a media file path (the modality comes from its extension), `image:PATH`, `video:PATH`, `audio:PATH`, `text:TEXT`, or any other text.
+Installing the package adds `mllm-tokens` (also available as `python -m mllm_tokens`). Content is given in conversation order as positional arguments: a media file path (the modality comes from its extension), `image:PATH`, `video:PATH`, `audio:PATH`, `text:TEXT`, or any other text. The arguments `system:`, `user:`, and `assistant:` start a new message; content before the first of them is a user message. A whole conversation can instead come from a JSON file with `--messages` (see `examples/assets/conversation.json`): a list of `{"role": ..., "content": ...}` where content is a string or a list of `{"type": "text", "text": ...}` and `{"type": "image" | "video" | "audio", "path": ...}` items, with relative paths resolved against the file's directory.
 
 ```bash
 # Terminal view (add --show-template to list decoded template spans)
@@ -279,13 +307,17 @@ mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct examples/assets/image_sample.jpg "
 mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct clip.mp4 "Describe." -o report.html
 mllm-tokens analyze google/gemma-4-e4b-it --system "Be brief." photo.png "Caption it." -f json
 
+# Several messages: role markers, or a JSON conversation (-f messages-csv for one row per message)
+mllm-tokens analyze google/gemma-4-e4b-it photo.png "What is it?" assistant: "A cat." user: "Which breed?"
+mllm-tokens analyze google/gemma-4-e4b-it --messages examples/assets/conversation.json
+
 # Same input, several models (table, --format json, or --format csv)
 mllm-tokens compare examples/assets/video_sample.mp4 "Describe the video." \
   -m Qwen/Qwen3-VL-8B-Instruct -m google/gemma-4-e4b-it \
   -m nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8 --trust-remote-code
 ```
 
-Other options: `--trust-remote-code` (MiniCPM-o and Nemotron processors), `--kv-dtype`, `--no-generation-prompt`, and `--embed-media` for HTML. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
+Other options: `--trust-remote-code` (MiniCPM-o and Nemotron processors), `--kv-dtype`, `--no-generation-prompt`, and `--embed-media` for HTML. With several messages, `compare` adds a "Tokens per message" table and marks each model's largest message with `*`. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
 
 Output of the `compare` command above with the 25 s sample video (processor and config files only; transformers 5.14.1 and 5.24.1 give the same output):
 
@@ -474,6 +506,7 @@ from mllm_tokens import (
     Video,
     analyze,
     MediaDetail,
+    MessageTokens,
     TokenReport,
     TokenSegment,
     TokenSpan,
@@ -598,6 +631,7 @@ The printed path should be inside `test_project/.venv/.../site-packages/`.
 - [x] Gemma 4 adapter
 - [x] Add NVIDIA Nemotron support after selecting and validating the target multimodal checkpoint family
 - [ ] Add a separate streaming-analysis track for incremental MLLM inputs and outputs
+- [x] Report tokens per message across a conversation
 - [ ] Report token growth per streaming chunk or turn
 - [ ] Estimate KV-cache growth and retained context during streaming inference
 - [ ] Separate input-context, generated-text, and generated-audio accounting where the model exposes distinct generation pipelines

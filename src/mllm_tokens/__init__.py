@@ -1,6 +1,12 @@
 from mllm_tokens.analyzer import Analyzer, analyze
 from mllm_tokens.inputs import Audio, Image, Message, Text, Video
-from mllm_tokens.report import MediaDetail, TokenReport, TokenSegment, TokenSpan
+from mllm_tokens.report import (
+    MediaDetail,
+    MessageTokens,
+    TokenReport,
+    TokenSegment,
+    TokenSpan,
+)
 
 __all__ = [
     "Analyzer",
@@ -11,6 +17,7 @@ __all__ = [
     "Video",
     "Image",
     "MediaDetail",
+    "MessageTokens",
     "TokenReport",
     "TokenSegment",
     "TokenSpan",

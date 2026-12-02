@@ -1,0 +1,8 @@
+[
+  {"role": "system", "content": "You are a concise visual assistant."},
+  {"role": "user", "content": [{"type": "image", "path": "image_sample.jpg"}, {"type": "text", "text": "What is in this picture?"}]},
+  {"role": "assistant", "content": "A street scene with a parked bicycle next to a cafe."},
+  {"role": "user", "content": [{"type": "video", "path": "video_sample.mp4"}, {"type": "text", "text": "And what happens in this clip?"}]},
+  {"role": "assistant", "content": "A person rides the same bicycle away from the cafe."},
+  {"role": "user", "content": [{"type": "audio", "path": "audio_sample.wav"}, {"type": "text", "text": "Transcribe this, please."}]}
+]

@@ -109,6 +109,18 @@ button:focus-visible, svg:focus-visible, summary:focus-visible {
   overflow: visible;
 }
 .segbar .part:hover, .segbar .part:focus-visible { filter: brightness(1.12); outline: none; }
+.msg-rows { display: grid; grid-template-columns: max-content 1fr max-content; gap: 6px 12px; align-items: center; position: relative; }
+.msg-rows .who { color: var(--text-secondary); white-space: nowrap; }
+.msg-rows .who strong { color: var(--text-primary); font-weight: 600; }
+.msg-rows .track { display: flex; gap: 2px; height: 16px; border-radius: 4px; outline: none; }
+.msg-rows .track:hover, .msg-rows .track:focus-visible { filter: brightness(1.12); }
+.msg-rows .track:focus-visible { outline: 2px solid var(--kind-text); outline-offset: 2px; }
+.msg-rows .track span { min-width: 2px; }
+.msg-rows .track span:first-child { border-radius: 4px 0 0 4px; }
+.msg-rows .track span:last-child { border-radius: 0 4px 4px 0; }
+.msg-rows .track span:only-child { border-radius: 4px; }
+.msg-rows .val { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; text-align: right; }
+.msg-rows .val strong { color: var(--text-primary); font-weight: 600; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; color: var(--text-secondary); }
 .legend .key { display: inline-flex; align-items: center; gap: 6px; }
 .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
@@ -174,6 +186,17 @@ dl.meta dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-n
     </div>
     <div id="composition-chart"></div>
     <div class="table-wrap" id="composition-table" hidden></div>
+  </section>
+
+  <section class="card" aria-labelledby="messages-title" id="messages-card" hidden>
+    <div class="card-head">
+      <h2 id="messages-title">Messages</h2>
+      <p id="messages-note"></p>
+      <button type="button" data-toggle="messages-table">Show table</button>
+    </div>
+    <div id="messages-chart"></div>
+    <p class="scale-note">A message includes its role header and the previous end-of-turn marker; the last row is the closing template and generation prompt. Bars are scaled to the largest message.</p>
+    <div class="table-wrap" id="messages-table" hidden></div>
   </section>
 
   <section class="card" aria-labelledby="map-title">
@@ -329,6 +352,59 @@ dl.meta dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-n
     { label: "Share", num: true, value: (p) => pf.format(p.share) },
     { label: "KV cache (estimate)", num: true, value: (p) => p.kv_cache ?? "—" },
   ], data.composition));
+
+  // Messages: one stacked bar per message, scaled to the largest.
+  const messages = data.messages;
+  const messageLabel = (m) => m.message === null ? "after last message" : `${m.message} · ${m.role}`;
+  if (messages.filter((m) => m.message !== null).length > 1) {
+    document.getElementById("messages-card").hidden = false;
+    const real = messages.filter((m) => m.message !== null);
+    const top = real.reduce((a, b) => (b.tokens > a.tokens ? b : a));
+    document.getElementById("messages-note").textContent =
+      `${fmt(real.length)} messages. Largest: message ${top.message} (${top.role}), ${fmt(top.tokens)} tokens, ${pf.format(top.share)} of the sequence.`;
+    const largest = Math.max(1, ...messages.map((m) => m.tokens));
+    const rows = el("div", { class: "msg-rows" });
+    const msgTip = el("div", { class: "tooltip", hidden: true });
+    const breakdown = (m) => KINDS.filter((k) => m.by_kind[k] > 0);
+    for (const m of messages) {
+      const present = breakdown(m);
+      const track = el("div", { class: "track", tabindex: "0", style: `width:${(m.tokens / largest) * 100}%`,
+        "aria-label": `${messageLabel(m)}: ${fmt(m.tokens)} tokens, ${pf.format(m.share)}; ` + present.map((k) => `${k} ${fmt(m.by_kind[k])}`).join(", ") });
+      for (const k of present) track.append(el("span", { style: `flex:${m.by_kind[k]} 1 0;background:${color(k)}` }));
+      const show = () => {
+        msgTip.replaceChildren(el("div", { class: "value" }, `${fmt(m.tokens)} tokens · ${pf.format(m.share)}`),
+          el("div", { class: "row" }, messageLabel(m)),
+          ...present.map((k) => el("div", { class: "row" }, el("span", { class: "line-key", style: `background:${color(k)}` }), `${k} ${fmt(m.by_kind[k])}`)),
+          m.kv_cache ? el("div", { class: "row" }, `KV cache ≈ ${m.kv_cache}`) : null,
+          m.start !== null ? el("div", { class: "row" }, `positions ${fmt(m.start)}–${fmt(Math.max(m.start, m.end - 1))}`) : null);
+        msgTip.hidden = false;
+        const hostBox = rows.getBoundingClientRect();
+        const box = track.getBoundingClientRect();
+        msgTip.style.left = `${Math.max(0, Math.min(box.left - hostBox.left, hostBox.width - 240))}px`;
+        msgTip.style.top = `${box.bottom - hostBox.top + 6}px`;
+      };
+      track.addEventListener("pointerenter", show);
+      track.addEventListener("focus", show);
+      track.addEventListener("pointerleave", () => { msgTip.hidden = true; });
+      track.addEventListener("blur", () => { msgTip.hidden = true; });
+      const who = m.message === null ? el("span", { class: "who" }, "after last message")
+        : el("span", { class: "who" }, el("strong", {}, `#${m.message}`), ` ${m.role}`);
+      rows.append(who, el("div", {}, track), el("span", { class: "val" }, el("strong", {}, fmt(m.tokens)), ` · ${pf.format(m.share)}`));
+    }
+    rows.append(msgTip);
+    const usedKinds = KINDS.filter((k) => messages.some((m) => m.by_kind[k] > 0));
+    document.getElementById("messages-chart").append(rows,
+      el("div", { class: "legend" }, ...usedKinds.map((k) => el("span", { class: "key" }, swatch(k), k))));
+    document.getElementById("messages-table").append(table([
+      { label: "Msg", num: true, value: (m) => m.message === null ? "—" : fmt(m.message) },
+      { label: "Role", value: (m) => m.role ?? "after last message" },
+      { label: "Tokens", num: true, value: (m) => fmt(m.tokens) },
+      { label: "Share", num: true, value: (m) => pf.format(m.share) },
+      ...usedKinds.map((k) => ({ label: k, num: true, value: (m) => fmt(m.by_kind[k] || 0) })),
+      { label: "KV cache (estimate)", num: true, value: (m) => m.kv_cache ?? "—" },
+      { label: "Positions", num: true, value: (m) => m.start === null ? "—" : `${fmt(m.start)}–${fmt(m.end)}` },
+    ], messages));
+  }
 
   // Token map: x = sequence position, one lane per kind present.
   const spans = data.spans.map(([start, end, kind, owner, text, exact]) => ({ start, end, kind, owner, text, exact }));

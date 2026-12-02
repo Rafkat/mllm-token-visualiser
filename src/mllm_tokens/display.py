@@ -15,7 +15,13 @@ from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
-from mllm_tokens.report import TOKEN_KINDS, MediaDetail, TokenReport, TokenSpan
+from mllm_tokens.report import (
+    TOKEN_KINDS,
+    MediaDetail,
+    MessageTokens,
+    TokenReport,
+    TokenSpan,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +63,17 @@ def render_report(
         Text("Input items", style="bold"),
         _items_table(report),
         Text(),
+    ]
+
+    messages = report.tokens_by_message()
+    if sum(entry.message_index is not None for entry in messages) > 1:
+        parts += [
+            Text("Messages", style="bold"),
+            _messages_table(report, messages),
+            Text(),
+        ]
+
+    parts += [
         Text("Token map", style="bold"),
         _token_map(report, width, map_rows),
     ]
@@ -178,6 +195,74 @@ def _items_table(report: TokenReport) -> Table:
         )
 
     return table
+
+
+MESSAGE_BAR_WIDTH = 24
+
+
+def _messages_table(
+    report: TokenReport, messages: Sequence[MessageTokens]
+) -> RenderableType:
+    """One row per message with a bar scaled to the largest message."""
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Msg", justify="right")
+    table.add_column("Role")
+    table.add_column("Tokens", justify="right")
+    table.add_column("Share", justify="right")
+    table.add_column("Composition")
+    table.add_column("By kind", overflow="fold")
+    show_kv = report.kv_cache_bytes is not None
+    if show_kv:
+        table.add_column("KV cache", justify="right")
+
+    largest = max(entry.tokens for entry in messages) or 1
+    for entry in messages:
+        cells = round(entry.tokens / largest * MESSAGE_BAR_WIDTH)
+        if entry.tokens and not cells:
+            cells = 1
+        allocation = allocate_cells(entry.by_kind, cells)
+        bar = Text()
+        for kind in TOKEN_KINDS:
+            style = KIND_STYLES[kind]
+            bar.append(style.glyph * allocation[kind], style=style.color)
+
+        row = [
+            "—" if entry.message_index is None else str(entry.message_index),
+            entry.role or "after last message",
+            f"{entry.tokens:,}",
+            f"{entry.share:.1%}",
+            bar,
+            ", ".join(
+                f"{kind} {entry.by_kind[kind]:,}"
+                for kind in TOKEN_KINDS
+                if entry.by_kind.get(kind)
+            ),
+        ]
+        if show_kv:
+            row.append(format_bytes(entry.kv_cache_bytes))
+        table.add_row(*row)
+
+    messages_only = [e for e in messages if e.message_index is not None]
+    top = max(messages_only, key=lambda entry: entry.tokens)
+    notes = [
+        Text(
+            f"Largest: message {top.message_index} ({top.role}), "
+            f"{top.tokens:,} tokens, {top.share:.1%} of the sequence."
+        ),
+        Text(
+            "A message includes its role header and the previous end-of-turn "
+            "marker; the last row is the closing template and generation prompt.",
+            style="dim",
+        ),
+    ]
+    if not report.spans:
+        notes.append(
+            Text(
+                "No spans: template tokens are not split between messages.",
+                style="dim",
+            )
+        )
+    return Group(table, *notes)
 
 
 def _token_map(report: TokenReport, width: int, rows: int) -> RenderableType:

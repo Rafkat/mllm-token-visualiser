@@ -3,6 +3,9 @@
 Content is given as positional arguments in conversation order. Each argument
 is ``image:PATH``, ``video:PATH``, ``audio:PATH``, ``text:TEXT``, a path to an
 existing file whose extension identifies the modality, or otherwise text.
+The arguments ``system:``, ``user:``, and ``assistant:`` start a new message
+with that role; content before the first of them is a user message. A whole
+conversation can instead be read from a JSON file with ``--messages``.
 """
 
 import json
@@ -23,6 +26,7 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".opus"}
 MEDIA_SUFFIXES = IMAGE_SUFFIXES | VIDEO_SUFFIXES | AUDIO_SUFFIXES
 PREFIXES = {"text": Text, "image": Image, "video": Video, "audio": Audio}
+ROLE_MARKERS = {"system:": "system", "user:": "user", "assistant:": "assistant"}
 
 
 class AnalyzeFormat(StrEnum):
@@ -31,6 +35,7 @@ class AnalyzeFormat(StrEnum):
     html = "html"
     spans_csv = "spans-csv"
     segments_csv = "segments-csv"
+    messages_csv = "messages-csv"
 
 
 class CompareFormat(StrEnum):
@@ -46,13 +51,28 @@ app = typer.Typer(
 )
 
 ContentArg = Annotated[
-    list[str],
+    list[str] | None,
     typer.Argument(
         help=(
             "Content in conversation order: image:PATH, video:PATH, audio:PATH, "
-            "text:TEXT, a media file path (modality from its extension), or text."
+            "text:TEXT, a media file path (modality from its extension), or text. "
+            "system:, user:, and assistant: start a new message."
         ),
         show_default=False,
+    ),
+]
+MessagesOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--messages",
+        help=(
+            "Read the conversation from a JSON file: a list of "
+            '{"role": ..., "content": TEXT or [{"type": "text", "text": ...}, '
+            '{"type": "image", "path": ...}, ...]}. Relative media paths are '
+            "resolved against the file's directory."
+        ),
+        exists=True,
+        dir_okay=False,
     ),
 ]
 SystemOpt = Annotated[str | None, typer.Option("--system", help="System prompt text.")]
@@ -84,8 +104,9 @@ OutputOpt = Annotated[
 @app.command()
 def analyze(
     model: Annotated[str, typer.Argument(help="Hugging Face model ID or path.")],
-    content: ContentArg,
+    content: ContentArg = None,
     system: SystemOpt = None,
+    messages_file: MessagesOpt = None,
     output_format: Annotated[
         AnalyzeFormat | None,
         typer.Option(
@@ -110,7 +131,7 @@ def analyze(
     ] = False,
 ) -> None:
     """Analyze one conversation with one model."""
-    messages = build_messages(content, system)
+    messages = build_messages(content, system, messages_file)
     report = _load_and_analyze(
         model, messages, trust_remote_code, kv_dtype, generation_prompt
     )
@@ -125,18 +146,20 @@ def analyze(
         AnalyzeFormat.html: lambda: report.to_html(embed_media=embed_media),
         AnalyzeFormat.spans_csv: report.spans_csv,
         AnalyzeFormat.segments_csv: report.segments_csv,
+        AnalyzeFormat.messages_csv: report.messages_csv,
     }
     _emit(renderers[fmt](), output)
 
 
 @app.command()
 def compare(
-    content: ContentArg,
     models: Annotated[
         list[str],
         typer.Option("--model", "-m", help="Model to compare; repeat for each model."),
     ],
+    content: ContentArg = None,
     system: SystemOpt = None,
+    messages_file: MessagesOpt = None,
     output_format: Annotated[
         CompareFormat, typer.Option("--format", "-f", help="Output format.")
     ] = CompareFormat.table,
@@ -153,7 +176,7 @@ def compare(
     if len(models) < 2:
         raise typer.BadParameter("give at least two --model options", param_hint="-m")
 
-    messages = build_messages(content, system)
+    messages = build_messages(content, system, messages_file)
     results: list[tuple[str, TokenReport | str]] = []
     for model in models:
         try:
@@ -202,15 +225,94 @@ def parse_content(argument: str) -> Text | Image | Video | Audio:
     return Text(argument)
 
 
-def build_messages(content: list[str], system: str | None) -> list[Message]:
-    if not content:
-        raise typer.BadParameter("give at least one content item")
+def build_messages(
+    content: list[str] | None,
+    system: str | None,
+    messages_file: Path | None = None,
+) -> list[Message]:
+    """Build the conversation from positional content or a JSON file."""
+    if messages_file is not None:
+        if content:
+            raise typer.BadParameter("give content arguments or --messages, not both")
+        messages = load_messages(messages_file)
+    else:
+        messages = _messages_from_arguments(content or [])
+
+    if system:
+        messages.insert(0, Message.system(Text(system)))
+    return messages
+
+
+def _messages_from_arguments(content: list[str]) -> list[Message]:
+    groups: list[tuple[str, list[str]]] = []
+    for argument in content:
+        if argument in ROLE_MARKERS:
+            groups.append((ROLE_MARKERS[argument], []))
+        elif groups:
+            groups[-1][1].append(argument)
+        else:
+            groups.append(("user", [argument]))
 
     messages = []
-    if system:
-        messages.append(Message.system(Text(system)))
-    messages.append(Message.user(*(parse_content(item) for item in content)))
+    for role, items in groups:
+        if not items:
+            raise typer.BadParameter(f"the {role}: message has no content")
+        messages.append(Message(role, tuple(parse_content(item) for item in items)))
+
+    if not messages:
+        raise typer.BadParameter("give at least one content item")
     return messages
+
+
+def load_messages(path: Path) -> list[Message]:
+    """Read a conversation from a chat-format JSON file."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise typer.BadParameter(f"cannot read {path}: {error}") from None
+    if isinstance(data, dict):
+        data = data.get("messages")
+    if not isinstance(data, list) or not data:
+        raise typer.BadParameter(f"{path}: expected a non-empty list of messages")
+
+    messages = []
+    for number, entry in enumerate(data):
+        where = f"{path}: message {number}"
+        if not isinstance(entry, dict) or not isinstance(entry.get("role"), str):
+            raise typer.BadParameter(f"{where}: needs a string 'role'")
+        content = entry.get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        if not isinstance(content, list) or not content:
+            raise typer.BadParameter(f"{where}: needs non-empty 'content'")
+        items = tuple(_content_item(item, path.parent, where) for item in content)
+        messages.append(Message(entry["role"], items))
+    return messages
+
+
+def _content_item(item: object, base: Path, where: str) -> Text | Image | Video | Audio:
+    if isinstance(item, str):
+        return Text(item)
+    if not isinstance(item, dict) or item.get("type") not in PREFIXES:
+        raise typer.BadParameter(
+            f"{where}: each item needs 'type' text, image, video, or audio"
+        )
+
+    kind = item["type"]
+    if kind == "text":
+        if not isinstance(item.get("text"), str):
+            raise typer.BadParameter(f"{where}: text item needs 'text'")
+        return Text(item["text"])
+
+    value = item.get("path", item.get(kind))
+    if not isinstance(value, str):
+        raise typer.BadParameter(f"{where}: {kind} item needs 'path'")
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = base / path
+    if not path.is_file():
+        raise typer.BadParameter(f"{where}: {kind} file not found: {path}")
+    return PREFIXES[kind](path)
 
 
 def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
@@ -219,12 +321,18 @@ def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
         row: dict[str, Any] = {"model": model}
         if isinstance(result, str):
             row |= dict.fromkeys(("total_tokens", *TOKEN_KINDS, "kv_cache_bytes"))
-            row |= {"items": None, "warnings": None, "error": result}
+            row |= {"items": None, "messages": None, "warnings": None}
+            row["error"] = result
         else:
             row["total_tokens"] = result.total_tokens
             row |= result.tokens_by_kind()
             row["kv_cache_bytes"] = result.kv_cache_bytes
             row["items"] = [segment.tokens for segment in result.segments]
+            row["messages"] = [
+                entry.tokens
+                for entry in result.tokens_by_message()
+                if entry.message_index is not None
+            ]
             row["warnings"] = len(result.warnings)
             row["error"] = None
         rows.append(row)
@@ -296,6 +404,10 @@ def _print_comparison(
         if items is not None:
             console.print()
             console.print(items)
+        messages = _messages_compare_table(results)
+        if messages is not None:
+            console.print()
+            console.print(messages)
         for row in rows:
             if row["error"]:
                 console.print(f"✗ Error: {row['model']}: {row['error']}")
@@ -355,6 +467,49 @@ def _items_table(results: list[tuple[str, TokenReport | str]]) -> Table | None:
             model, *(f"{tokens[key]:,}" if key in tokens else "—" for key in keys)
         )
 
+    return table
+
+
+def _messages_compare_table(
+    results: list[tuple[str, TokenReport | str]],
+) -> Table | None:
+    """Tokens per message for each model; ``None`` for a single message."""
+    reports = [(model, r) for model, r in results if isinstance(r, TokenReport)]
+    if not reports:
+        return None
+
+    first = [
+        e for e in reports[0][1].tokens_by_message() if e.message_index is not None
+    ]
+    if len(first) < 2:
+        return None
+
+    table = Table(title="Tokens per message", title_justify="left", box=None)
+    table.add_column("Model")
+    for entry in first:
+        table.add_column(f"{entry.message_index} {entry.role}", justify="right")
+    table.add_column("After last", justify="right")
+
+    for model, report in reports:
+        entries = report.tokens_by_message()
+        tokens = {e.message_index: e.tokens for e in entries}
+        largest = max(
+            (e for e in entries if e.message_index is not None),
+            key=lambda e: e.tokens,
+        )
+        cells = []
+        for entry in first:
+            value = tokens.get(entry.message_index)
+            if value is None:
+                cells.append("—")
+            else:
+                mark = "*" if entry.message_index == largest.message_index else ""
+                cells.append(f"{value:,}{mark}")
+        cells.append(f"{tokens.get(None, 0):,}")
+        table.add_row(model, *cells)
+
+    table.caption = "* largest message for that model"
+    table.caption_justify = "left"
     return table
 
 

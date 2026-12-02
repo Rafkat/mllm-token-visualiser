@@ -6,7 +6,7 @@ import typer
 from test_display import make_report
 from typer.testing import CliRunner
 
-from mllm_tokens import Audio, Image, Text, Video, analyzer
+from mllm_tokens import Audio, Image, Message, Text, Video, analyzer
 from mllm_tokens.cli import app, build_messages, comparison_rows, parse_content
 
 ASSETS = Path(__file__).resolve().parents[1] / "examples" / "assets"
@@ -226,3 +226,106 @@ def test_compare_shows_warning_counts_when_present(monkeypatch) -> None:
 
     assert "Warnings" in result.output
     assert "⚠ 2" in result.output
+
+
+def test_role_markers_start_messages() -> None:
+    messages = build_messages(
+        ["Look:", IMAGE, "assistant:", "A cat.", "user:", "Which breed?"], "Be brief."
+    )
+
+    assert messages == [
+        Message.system(Text("Be brief.")),
+        Message.user(Text("Look:"), Image(IMAGE)),
+        Message.assistant(Text("A cat.")),
+        Message.user(Text("Which breed?")),
+    ]
+
+
+def test_role_marker_without_content_is_rejected() -> None:
+    with pytest.raises(typer.BadParameter, match="assistant: message has no content"):
+        build_messages(["Hi", "assistant:"], None)
+
+
+def test_messages_file_resolves_paths_next_to_it(tmp_path) -> None:
+    (tmp_path / "cat.jpg").write_bytes(Path(IMAGE).read_bytes())
+    conversation = tmp_path / "chat.json"
+    conversation.write_text(
+        json.dumps(
+            [
+                {"role": "system", "content": "Be brief."},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "path": "cat.jpg"},
+                        {"type": "text", "text": "What is it?"},
+                    ],
+                },
+                {"role": "assistant", "content": [{"type": "text", "text": "A cat."}]},
+            ]
+        )
+    )
+
+    messages = build_messages(None, None, conversation)
+
+    assert [m.role for m in messages] == ["system", "user", "assistant"]
+    assert messages[1].content == (Image(tmp_path / "cat.jpg"), Text("What is it?"))
+
+
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        ({"role": "user"}, "needs non-empty 'content'"),
+        ({"content": "hi"}, "needs a string 'role'"),
+        ({"role": "user", "content": [{"type": "pdf"}]}, "'type' text, image"),
+        (
+            {"role": "user", "content": [{"type": "image", "path": "no.jpg"}]},
+            "not found",
+        ),
+    ],
+)
+def test_messages_file_errors(tmp_path, payload, error) -> None:
+    conversation = tmp_path / "chat.json"
+    conversation.write_text(json.dumps([payload]))
+
+    with pytest.raises(typer.BadParameter, match=error):
+        build_messages(None, None, conversation)
+
+
+def test_messages_file_and_content_are_exclusive(tmp_path) -> None:
+    conversation = tmp_path / "chat.json"
+    conversation.write_text(json.dumps([{"role": "user", "content": "Hi"}]))
+
+    result = runner.invoke(
+        app, ["analyze", "org/model", "Hi", "--messages", str(conversation)]
+    )
+
+    assert result.exit_code != 0
+    assert "not both" in result.output
+
+
+def test_analyze_messages_csv(tmp_path) -> None:
+    result = runner.invoke(
+        app, ["analyze", "org/model", "Hi", "assistant:", "Hello", "-f", "messages-csv"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith("message_index,role,tokens,share,text")
+    assert len(FakeAnalyzer.calls[0]["messages"]) == 2
+
+
+def test_compare_shows_tokens_per_message(monkeypatch) -> None:
+    from test_messages import make_report as conversation_report
+
+    def analyze(self, messages, **_):
+        return conversation_report(model_id=self.model_id)
+
+    monkeypatch.setattr(FakeAnalyzer, "analyze", analyze)
+
+    result = runner.invoke(app, ["compare", "Hi", "-m", "org/a", "-m", "org/b"])
+    rows = runner.invoke(
+        app, ["compare", "Hi", "-m", "org/a", "-m", "org/b", "-f", "json"]
+    )
+
+    assert "Tokens per message" in result.output
+    assert "17*" in result.output
+    assert json.loads(rows.output)[0]["messages"] == [8, 17, 8]
