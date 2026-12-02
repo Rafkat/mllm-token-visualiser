@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
+## [Unreleased]
+
+### Fixed
+
+- Gemma 4 12B (`model_type` `gemma4_unified`) has its own adapter. Before,
+  it was matched by model ID to the Gemma 4 adapter, which divided image and
+  video counts by the pooling area a second time: on the sample files, 29
+  image tokens instead of 266 and 213 video tokens instead of 1,920, with a
+  "Token spans unavailable" warning. Audio counts were already correct. The
+  KV-cache estimate matches a real `DynamicCache` for the 12B layout.
+
 ## [0.8.0] - 2026-12-02
 
 ### Fixed

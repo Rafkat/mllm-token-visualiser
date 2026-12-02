@@ -31,6 +31,7 @@ CASES = [
     ("Qwen/Qwen3-VL-8B-Instruct", False, [IMAGE, VIDEO]),
     ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False, [IMAGE, AUDIO, VIDEO]),
     ("google/gemma-4-e4b-it", False, [IMAGE, AUDIO, VIDEO]),
+    ("google/gemma-4-12B-it", False, [IMAGE, AUDIO, VIDEO]),
     ("openbmb/MiniCPM-o-4_5", True, [IMAGE, AUDIO, VIDEO]),
     ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", True, [IMAGE, AUDIO]),
 ]
@@ -114,6 +115,19 @@ def test_gemma4_audio_support_follows_config_not_model_id(tmp_path) -> None:
     adapter = Gemma4Adapter("google/gemma-4-31B-it", None, config)
     with pytest.raises(ValueError, match="config.audio_config is null"):
         adapter.analyze([Message.user(AUDIO)])
+
+
+def test_gemma4_12b_counts_match_processor_placeholders() -> None:
+    analyzer = Analyzer.from_pretrained("google/gemma-4-12B-it")
+
+    report = analyzer.analyze([Message.user(IMAGE, AUDIO, VIDEO, Text("Describe."))])
+
+    assert report.metadata["adapter"] == "Gemma4UnifiedAdapter"
+    # 280 pooled patches at most per image, 70 per video frame (32 frames);
+    # 25 audio tokens per second (640 samples at 16 kHz).
+    assert (report.image_tokens, report.video_tokens) == (266, 32 * 60)
+    assert report.audio_tokens == 625
+    assert report.warnings == ()
 
 
 def test_minicpmo45_samples_video_like_minicpmo_utils() -> None:

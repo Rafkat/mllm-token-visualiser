@@ -26,7 +26,7 @@ The library distinguishes user text, modality positions, chat-template overhead,
 | Gemma 4 | ✅ | ✅ | Checkpoint-dependent | Checkpoint-dependent | Implemented |
 | NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented |
 
-Gemma 4 modality support depends on the selected checkpoint and its processor. The adapter can account for image, video, and audio placeholders when the checkpoint supports them. Audio support is read from `config.audio_config`, so local paths and renamed fine-tunes work: it is set for E2B, E4B, and 12B, and null for 26B-A4B and 31B. Only a config without that attribute falls back to the model ID, with a warning. The 12B checkpoints use `model_type` `gemma4_unified`, which is not yet registered or tested, so they are matched by model ID only.
+Gemma 4 modality support depends on the selected checkpoint and its processor. The adapter can account for image, video, and audio placeholders when the checkpoint supports them. Audio support is read from `config.audio_config`, so local paths and renamed fine-tunes work: it is set for E2B, E4B, and 12B, and null for 26B-A4B and 31B. Only a config without that attribute falls back to the model ID, with a warning. The 12B checkpoint (`model_type` `gemma4_unified`) has its own adapter: its processor merges each 3×3 block of 16 px patches before the model sees them, so each valid position row is one token (on the sample files: 266 image tokens, 32 frames × 60 video tokens, and 625 audio tokens, 25 per second).
 
 MiniCPM-o 4.5 video frames are sampled the way `minicpmo-utils` 1.0.6 (`get_video_frame_audio_segments`, used by the model card) does it: one frame per started second (`ceil(duration)` frames), or 64 uniformly spaced frames for videos longer than 64 seconds. Each frame is one image with `max_slice_nums=1`, and `use_image_id=False` when the conversation contains video. Frames are decoded with PyAV, so this path does not need the `ffmpeg` executable. The `stack_frames` high-refresh mode and the `MAX_NUM_FRAMES` environment override are not modelled.
 
@@ -445,7 +445,7 @@ Gemma 4 layers differ, so its estimate is summed layer by layer, following `Gemm
 - The last `num_kv_shared_layers` layers reuse earlier layers' keys and values and add nothing (E2B: 20 of 35, E4B: 18 of 42).
 - Sliding-window layers keep at most `sliding_window - 1` positions.
 
-This matches the bytes held by a real `DynamicCache` exactly: we checked E2B, E4B, 26B-A4B, and 31B layouts with transformers 5.14.1 and 5.24.1. Because the total no longer grows linearly, `kv_cache_bytes_per_token` is the average over the analysed context, and `kv_cache_bytes_by_kind()` splits the total in proportion to token counts.
+This matches the bytes held by a real `DynamicCache` exactly: we checked E2B, E4B, 26B-A4B, and 31B layouts with transformers 5.14.1 and 5.24.1, and the 12B layout with 5.14.1 and 5.25.0. Because the total no longer grows linearly, `kv_cache_bytes_per_token` is the average over the analysed context, and `kv_cache_bytes_by_kind()` splits the total in proportion to token counts.
 
 ## Segments
 
@@ -525,6 +525,7 @@ Each model family owns processor conversion and token accounting inside an adapt
 | Qwen3-Omni | `qwen3_omni_moe` |
 | MiniCPM-o 4.5 | `minicpmo` (version `4.5`) |
 | Gemma 4 | `gemma4` |
+| Gemma 4 12B | `gemma4_unified` |
 | Nemotron 3 Nano Omni | `NemotronH_Nano_Omni_Reasoning_V3` |
 
 ## Repository layout

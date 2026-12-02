@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mllm_tokens.adapters.gemma4 import Gemma4Adapter
+from mllm_tokens.adapters.gemma4 import Gemma4Adapter, Gemma4UnifiedAdapter
 from mllm_tokens.adapters.minicpmo45 import MiniCPMo45Adapter
 from mllm_tokens.adapters.nemotron import NemotronAdapter
 from mllm_tokens.adapters.qwen3omni import Qwen3OmniAdapter
@@ -20,6 +20,7 @@ from mllm_tokens.registry import get_adapter_class, resolve_adapter_class
         ("openbmb/MiniCPM-o-4_5", MiniCPMo45Adapter),
         ("openbmb/minicpm-o-4_5", MiniCPMo45Adapter),
         ("google/gemma-4-e4b-it", Gemma4Adapter),
+        ("google/gemma-4-12B-it", Gemma4UnifiedAdapter),
         ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", NemotronAdapter),
     ],
 )
@@ -39,6 +40,7 @@ def test_unsupported_model() -> None:
         ("qwen3_vl_moe", Qwen3VLAdapter),
         ("qwen3_omni_moe", Qwen3OmniAdapter),
         ("gemma4", Gemma4Adapter),
+        ("gemma4_unified", Gemma4UnifiedAdapter),
         ("NemotronH_Nano_Omni_Reasoning_V3", NemotronAdapter),
     ],
 )
