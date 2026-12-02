@@ -182,3 +182,24 @@ def test_gemma4_turns_cache_reuse(model_id, breaks, dropped) -> None:
     assert growth.generated_tokens == 27
     # Without breaks, the final cache is the final prompt.
     assert growth.final.total_tokens == (3_186 if not breaks else 3_190)
+
+
+def test_minicpmo45_duplex_stream_units() -> None:
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+    from mllm_tokens.streaming import duplex_timeline
+
+    analyzer = Analyzer.from_pretrained("openbmb/MiniCPM-o-4_5", trust_remote_code=True)
+    off = duplex_timeline(analyzer, seconds=600, speak=[(20, 40)])
+    basic = duplex_timeline(analyzer, seconds=600, window="basic")
+    with_voice = duplex_timeline(analyzer, seconds=2, ref_audio_seconds=5)
+
+    assert off.system_tokens == 8
+    assert {u.tokens["audio"] for u in off.units} == {10}
+    assert (off.tokens_per_second(False), off.tokens_per_second(True)) == (79, 98)
+    assert off.max_position_embeddings == 40_960
+    # 8 + 79 x 514 units + 19 x 20 speaking extra = 40,994 > 40,960
+    assert off.first_over_context().index == 513
+    assert 8_000 < basic.peak_tokens <= 8_000 + 79
+    assert all(u.cache_tokens <= 8_000 for u in basic.units)
+    assert with_voice.settings["system_parts"] == {"text": 10, "ref_audio": 50}

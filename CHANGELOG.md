@@ -17,6 +17,12 @@ behaviour).
   JSON, CSV, or HTML. In Python: `mllm_tokens.turns.analyze_turns()`.
 - `TokenReport.token_ids` holds the active token IDs (not serialised), and
   report metadata includes the decoder's `max_position_embeddings`.
+- Streaming timeline for MiniCPM-o 4.5's full-duplex mode: `mllm-tokens
+  stream` simulates the LLM KV cache second by second (one unit per second:
+  frame, audio, and generated tokens, counted with the model's processor)
+  with the model's sliding windows (`off`, `basic`, `context`), marks when
+  the cache passes the context limit, and writes a table, JSON, CSV, or HTML
+  timeline. In Python: `mllm_tokens.streaming.duplex_timeline()`.
 
 ## [0.9.0] - 2026-12-02
 

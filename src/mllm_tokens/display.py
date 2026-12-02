@@ -903,3 +903,146 @@ def print_turns(growth: Any, *, console: Console | None = None, **options: Any) 
     """Print a ``TurnGrowth``; options go to ``render_turns``."""
     console = console or Console()
     console.print(render_turns(growth, **options))
+
+
+# Streaming timeline -------------------------------------------------------
+
+
+def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
+    """Overview of a ``StreamTimeline``; ``rows`` limits the unit table."""
+    settings = timeline.settings
+    summary = Table.grid(padding=(0, 3))
+    summary.add_column(style="dim")
+    summary.add_column()
+    inputs = []
+    if settings.get("video"):
+        width, height = settings["frame_size"]
+        inputs.append(
+            f"{settings['frames_per_unit']} frame(s)/s at {width}×{height}, "
+            f"max_slice_nums {settings['max_slice_nums']}"
+        )
+    if settings.get("audio"):
+        inputs.append("audio")
+    summary.add_row("Stream", f"{settings['seconds']:g} s: " + " + ".join(inputs))
+    parts = settings.get("system_parts", {})
+    system = f"{timeline.system_tokens:,} tokens"
+    if parts.get("ref_audio"):
+        system += f" (text {parts['text']:,}, reference voice {parts['ref_audio']:,})"
+    summary.add_row("System prompt", system)
+    listening = timeline.tokens_per_second(False)
+    speaking = timeline.tokens_per_second(True)
+    rates = []
+    if listening:
+        rates.append(f"{listening:,} listening")
+    if speaking:
+        rates.append(f"{speaking:,} speaking")
+    summary.add_row("Tokens per second", ", ".join(rates))
+    window = settings["window"]
+    if window == "basic":
+        window += f" ({settings['high_tokens']:,} → {settings['low_tokens']:,} tokens)"
+    elif window == "context":
+        window += (
+            f" ({settings['max_units']} units, previous up to "
+            f"{settings['previous_max_tokens']} tokens)"
+        )
+    summary.add_row("Sliding window", window)
+    per_token = timeline.kv_cache_bytes_per_token
+    summary.add_row(
+        "Peak cache",
+        f"{timeline.peak_tokens:,} tokens, "
+        f"{format_bytes(timeline.peak_tokens * per_token if per_token else None)} "
+        f"({timeline.kv_cache_dtype})",
+    )
+    summary.add_row("Final cache", f"{timeline.final_tokens:,} tokens")
+    if timeline.window_events:
+        summary.add_row(
+            "Evictions",
+            f"{timeline.window_events:,} window step(s), "
+            f"{timeline.evicted_tokens:,} tokens dropped",
+        )
+    over = timeline.first_over_context()
+    if timeline.max_position_embeddings:
+        summary.add_row(
+            "Context limit",
+            f"{timeline.max_position_embeddings:,} tokens"
+            + (f": exceeded at second {over.index}" if over else ": not reached"),
+        )
+
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Second", justify="right")
+    table.add_column("State")
+    table.add_column("Unit", justify="right")
+    table.add_column("By kind", overflow="fold")
+    table.add_column("Cache", justify="right")
+    table.add_column("Units", justify="right")
+    table.add_column("KV cache", justify="right")
+    table.add_column("Notes", overflow="fold")
+    units = timeline.units
+    shown = _sample_units(units, rows)
+    last = -1
+    for unit in units:
+        if unit.index not in shown:
+            continue
+        if last >= 0 and unit.index - last > 1:
+            table.add_row("…", "", "", "", "", "", "", "")
+        last = unit.index
+        notes = []
+        if unit.evicted_units:
+            notes.append(
+                f"window: dropped {unit.evicted_units} unit(s), "
+                f"{unit.evicted_tokens:,} tokens (peak {unit.peak_tokens:,})"
+            )
+        if unit.over_context:
+            notes.append("⚠ over the context limit")
+        table.add_row(
+            str(unit.index),
+            "speak" if unit.speaking else "listen",
+            f"{unit.unit_tokens:,}",
+            ", ".join(f"{k} {v:,}" for k, v in unit.tokens.items() if v),
+            f"{unit.cache_tokens:,}",
+            f"{unit.units_in_cache:,}",
+            format_bytes(unit.kv_cache_bytes),
+            "; ".join(notes),
+        )
+
+    return Group(
+        Rule(
+            Text(timeline.model_id + " · duplex streaming", style="bold"), align="left"
+        ),
+        summary,
+        Text(),
+        Text("Units", style="bold"),
+        table,
+        Text(
+            "One unit per second: <unit>, the frame(s) and audio of that second, "
+            "the generated tokens (<|listen|>, or speech up to the per-unit "
+            "cap), and </unit>. Cache is the LLM KV cache length after the "
+            "sliding window.",
+            style="dim",
+        ),
+    )
+
+
+def _sample_units(units: Sequence[Any], rows: int) -> set[int]:
+    """Indices to show: the first and last units, window events, and an even spread."""
+    if len(units) <= rows:
+        return {u.index for u in units}
+    keep = {units[0].index, units[1].index, units[-1].index}
+    keep |= {u.index for u in units if u.evicted_units or u.over_context}
+    keep |= {
+        u.index
+        for i, u in enumerate(units)
+        if i and units[i - 1].speaking != u.speaking
+    }
+    keep = set(sorted(keep)[: rows // 2])
+    step = max(1, len(units) // max(1, rows - len(keep)))
+    keep |= {u.index for u in units[::step]}
+    return keep
+
+
+def print_stream(
+    timeline: Any, *, console: Console | None = None, **options: Any
+) -> None:
+    """Print a ``StreamTimeline``; options go to ``render_stream``."""
+    console = console or Console()
+    console.print(render_stream(timeline, **options))
