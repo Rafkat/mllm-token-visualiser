@@ -34,6 +34,14 @@ behaviour).
   analyses synthetic images of several sizes, or videos or audio of several
   durations, with each model, and writes a table, CSV, JSON, or an HTML page
   with line charts of tokens and KV cache. In Python: `mllm_tokens.sweep`.
+- Conversation sets: `mllm-tokens conversations MODEL FILES...` analyses
+  many conversations (JSONL, JSON, or directories) with one model and reports
+  per-conversation totals, per-message counts, token distributions per
+  conversation and per message, totals by role and message position, and the
+  largest conversations and messages, as a table, JSON, CSV, messages CSV, or
+  an HTML page with a conversation × message heatmap. In Python:
+  `load_conversations()` and `analyze_conversations()`, returning a
+  `ConversationSetReport`.
 
 ## [0.8.0] - 2026-12-02
 

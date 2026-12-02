@@ -142,3 +142,25 @@ def test_minicpmo45_samples_video_like_minicpmo_utils() -> None:
     assert video.properties["frames_sampled"] == 26
     assert video.properties["last_frame_seconds"] == 25.0
     assert report.video_tokens == 26 * 64
+
+
+def test_gemma4_conversation_set_statistics() -> None:
+    from mllm_tokens import analyze_conversations, load_conversations
+
+    analyzer = Analyzer.from_pretrained("google/gemma-4-e4b-it")
+    stats = analyze_conversations(
+        analyzer, load_conversations(ASSETS / "conversations.jsonl")
+    )
+
+    assert stats.failed() == []
+    assert stats.total_tokens == 3_900
+    for conversation in stats.conversations:
+        assert sum(m.tokens for m in conversation.messages) == conversation.total_tokens
+    top = stats.largest_messages(1)[0]
+    assert (top.conversation_id, top.message.message_index) == ("video-follow-up", 0)
+    assert top.message.by_kind["video"] == 1_920
+    assert {r.role: r.largest_in for r in stats.by_role()} == {
+        "system": 0,
+        "user": 4,
+        "assistant": 1,
+    }

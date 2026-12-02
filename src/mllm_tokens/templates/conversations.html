@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface-1: #fcfcfb;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --border: rgba(11, 11, 11, 0.10);
+  --hover-wash: rgba(11, 11, 11, 0.04);
+  --status-warning: #fab219;
+  --status-critical: #d03b3b;
+  --kind-text: #2a78d6; --kind-image: #eb6834; --kind-video: #1baf7a;
+  --kind-audio: #eda100; --kind-template: #898781;
+  --heat-0: #cde2fb; --heat-1: #b7d3f6; --heat-2: #9ec5f4; --heat-3: #86b6ef;
+  --heat-4: #6da7ec; --heat-5: #5598e7; --heat-6: #3987e5; --heat-7: #2a78d6;
+  --heat-8: #256abf; --heat-9: #1c5cab; --heat-10: #184f95; --heat-11: #104281;
+  --heat-12: #0d366b;
+  --heat-ink-low: #0b0b0b; --heat-ink-high: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface-1: #1a1a19;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+    --kind-text: #3987e5; --kind-image: #d95926; --kind-video: #199e70;
+    --kind-audio: #c98500; --kind-template: #898781;
+    --heat-0: #0d366b; --heat-1: #104281; --heat-2: #184f95; --heat-3: #1c5cab;
+    --heat-4: #256abf; --heat-5: #2a78d6; --heat-6: #3987e5; --heat-7: #5598e7;
+    --heat-8: #6da7ec; --heat-9: #86b6ef; --heat-10: #9ec5f4; --heat-11: #b7d3f6;
+    --heat-12: #cde2fb;
+    --heat-ink-low: #ffffff; --heat-ink-high: #0b0b0b;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface-1: #1a1a19;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+  --grid: #2c2c2a; --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+  --kind-text: #3987e5; --kind-image: #d95926; --kind-video: #199e70;
+  --kind-audio: #c98500; --kind-template: #898781;
+  --heat-0: #0d366b; --heat-1: #104281; --heat-2: #184f95; --heat-3: #1c5cab;
+  --heat-4: #256abf; --heat-5: #2a78d6; --heat-6: #3987e5; --heat-7: #5598e7;
+  --heat-8: #6da7ec; --heat-9: #86b6ef; --heat-10: #9ec5f4; --heat-11: #b7d3f6;
+  --heat-12: #cde2fb;
+  --heat-ink-low: #ffffff; --heat-ink-high: #0b0b0b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--page); color: var(--text-primary);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px;
+}
+main { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+header .titles { flex: 1 1 420px; min-width: 0; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.subtitle { color: var(--text-secondary); margin: 2px 0 0; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+button {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+button:hover { background: var(--hover-wash); }
+button[aria-pressed="true"] { background: var(--hover-wash); font-weight: 600; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--kind-text); outline-offset: 2px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; min-width: 0; }
+.card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
+.card-head p { color: var(--text-secondary); margin: 0; flex: 1 1 260px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.tile .label { color: var(--text-secondary); }
+.tile .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .note { color: var(--text-muted); font-size: 12px; }
+.tile.hero .value { font-size: 40px; line-height: 1.1; }
+.segbar { display: flex; gap: 2px; height: 28px; }
+.segbar .part { border-radius: 4px; min-width: 2px; }
+.rows { display: grid; grid-template-columns: minmax(80px, max-content) 1fr max-content; gap: 6px 12px; align-items: center; position: relative; }
+.rows .who { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.rows .who strong { color: var(--text-primary); font-weight: 600; }
+.rows button.who { border: none; background: none; padding: 0; text-align: left; color: var(--text-primary); font-weight: 600; }
+.rows button.who::before { content: "▸ "; color: var(--text-muted); }
+.rows button.who[aria-expanded="true"]::before { content: "▾ "; }
+.track { display: flex; gap: 2px; height: 16px; border-radius: 4px; outline: none; }
+.track:hover, .track:focus-visible { filter: brightness(1.12); }
+.track span { min-width: 2px; }
+.track span:first-child { border-radius: 4px 0 0 4px; }
+.track span:last-child { border-radius: 0 4px 4px 0; }
+.track span:only-child { border-radius: 4px; }
+.rows .val { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; text-align: right; }
+.rows .val strong { color: var(--text-primary); font-weight: 600; }
+.rows .detail { grid-column: 1 / -1; margin: 2px 0 8px 18px; padding: 8px 0 8px 12px; border-left: 2px solid var(--grid); }
+.rows .detail .rows { grid-template-columns: max-content 1fr max-content; }
+.rows .err { color: var(--text-secondary); }
+.heat { display: grid; gap: 2px; position: relative; overflow-x: auto; padding-bottom: 4px; }
+.heat .hd { color: var(--text-secondary); font-size: 12px; text-align: center; white-space: nowrap; }
+.heat .name { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; padding-right: 8px; font-size: 12px; align-self: center; }
+.heat .cell { height: 26px; border-radius: 3px; font-size: 11px; font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: center; overflow: hidden; outline: none; }
+.heat .cell.empty { background: transparent; }
+.heat .cell.top { box-shadow: inset 0 0 0 2px var(--text-primary); font-weight: 700; }
+.heat .cell:hover, .heat .cell:focus-visible { box-shadow: inset 0 0 0 2px var(--kind-image); }
+.scale { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; margin-top: 8px; flex-wrap: wrap; }
+.scale .ramp { display: flex; height: 10px; width: 180px; border-radius: 2px; overflow: hidden; }
+.scale .ramp span { flex: 1; }
+.scale .topkey { width: 14px; height: 14px; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--text-primary); background: var(--heat-6); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; color: var(--text-secondary); }
+.legend .key { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.kind-cell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tooltip {
+  position: absolute; pointer-events: none; z-index: 2; min-width: 200px; max-width: 340px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px;
+}
+.tooltip .value { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.tooltip .row { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.tooltip .line-key { width: 12px; height: 2px; border-radius: 1px; flex: none; }
+.note { color: var(--text-muted); font-size: 12px; margin: 8px 0 0; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table-wrap { overflow-x: auto; margin-top: 12px; }
+.warning { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+.warning .icon { color: var(--status-warning); font-weight: 700; flex: none; }
+.warning .icon.critical { color: var(--status-critical); }
+.warning .label { font-weight: 600; flex: none; }
+.muted { color: var(--text-muted); }
+[hidden] { display: none !important; }
+@media print { .actions, .card-head button { display: none; } .viz-root { background: #fff; } }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<main id="app">
+  <header>
+    <div class="titles">
+      <h1 id="title"></h1>
+      <p class="subtitle" id="subtitle"></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="theme-toggle">Theme: auto</button>
+      <button type="button" id="download-json">Download JSON</button>
+    </div>
+  </header>
+
+  <section class="card tiles" id="tiles" aria-label="Summary"></section>
+
+  <section class="card" aria-labelledby="kinds-title">
+    <div class="card-head">
+      <h2 id="kinds-title">Tokens by kind, all conversations</h2>
+      <p id="kinds-note"></p>
+      <button type="button" data-toggle="kinds-table">Show table</button>
+    </div>
+    <div id="kinds-chart"></div>
+    <div class="table-wrap" id="kinds-table" hidden></div>
+  </section>
+
+  <section class="card" aria-labelledby="conv-title">
+    <div class="card-head">
+      <h2 id="conv-title">Conversations</h2>
+      <p id="conv-note"></p>
+      <span class="actions" role="group" aria-label="Order">
+        <button type="button" data-order="size" aria-pressed="true">By size</button>
+        <button type="button" data-order="input" aria-pressed="false">Input order</button>
+      </span>
+      <button type="button" data-toggle="conv-table">Show table</button>
+    </div>
+    <div id="conv-chart"></div>
+    <button type="button" id="conv-more" hidden></button>
+    <p class="note">Bars are scaled to the largest conversation. Open a conversation to see its messages, scaled to its own largest message.</p>
+    <div class="table-wrap" id="conv-table" hidden></div>
+  </section>
+
+  <section class="card" aria-labelledby="heat-title">
+    <div class="card-head">
+      <h2 id="heat-title">Tokens per message</h2>
+      <p>One row per conversation, one column per message position. Hover or focus a cell for its breakdown.</p>
+      <button type="button" data-toggle="heat-table">Show table</button>
+    </div>
+    <div id="heat-chart"></div>
+    <div class="table-wrap" id="heat-table" hidden></div>
+  </section>
+
+  <section class="card" aria-labelledby="pos-title">
+    <div class="card-head">
+      <h2 id="pos-title">Average message by position</h2>
+      <p>Mean tokens of message #0, #1, … over the conversations that have it, split by kind.</p>
+      <button type="button" data-toggle="pos-table">Show table</button>
+    </div>
+    <div id="pos-chart"></div>
+    <div class="table-wrap" id="pos-table" hidden></div>
+  </section>
+
+  <section class="card" aria-labelledby="role-title">
+    <div class="card-head">
+      <h2 id="role-title">By role</h2>
+      <p id="role-note"></p>
+    </div>
+    <div id="role-chart"></div>
+    <div class="table-wrap" id="role-table"></div>
+  </section>
+
+  <section class="card" aria-labelledby="largest-title">
+    <div class="card-head">
+      <h2 id="largest-title">Largest messages</h2>
+      <p>Across all conversations.</p>
+    </div>
+    <div class="table-wrap" id="largest-table"></div>
+  </section>
+
+  <section class="card" aria-labelledby="notes-title">
+    <div class="card-head"><h2 id="notes-title">Notes</h2></div>
+    <div id="notes"></div>
+  </section>
+</main>
+</div>
+<script type="application/json" id="conversations-payload">__PAYLOAD__</script>
+<script>
+(() => {
+  "use strict";
+  const data = JSON.parse(document.getElementById("conversations-payload").textContent);
+  const KINDS = ["text", "image", "video", "audio", "template"];
+  const HEAT_STEPS = 13;
+  const ROW_LIMIT = 30;
+  const MAX_POSITIONS = 40;
+  const nf = new Intl.NumberFormat("en-US");
+  const fmt = (n) => nf.format(Math.round(n));
+  const nf1 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+  const stat = (n) => nf1.format(n);
+  const pctFormat = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+  const pct = (v) => (v > 0 && v < 0.0005 ? "<0.1%" : pctFormat.format(v));
+  const color = (kind) => `var(--kind-${KINDS.includes(kind) ? kind : "template"})`;
+  function bytes(value) {
+    if (value === null || value === undefined) return "—";
+    let size = value;
+    for (const unit of ["B", "KiB", "MiB", "GiB"]) {
+      if (size < 1024 || unit === "GiB") return unit === "B" ? `${fmt(size)} B` : `${size.toFixed(2)} ${unit}`;
+      size /= 1024;
+    }
+  }
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "style") node.style.cssText = value;
+      else node.setAttribute(key, value === true ? "" : value);
+    }
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+  const swatch = (kind) => el("span", { class: "swatch", style: `background:${color(kind)}` });
+  const kindCell = (kind) => el("span", { class: "kind-cell" }, swatch(kind), kind);
+  const kindsText = (byKind) => KINDS.filter((k) => byKind[k] > 0).map((k) => `${k} ${fmt(byKind[k])}`).join(", ");
+  function table(columns, rows) {
+    const head = el("tr", {}, ...columns.map((c) => el("th", { class: c.num ? "num" : null, scope: "col" }, c.label)));
+    const body = rows.map((row) => el("tr", {}, ...columns.map((c) => el("td", { class: c.num ? "num" : null }, c.value(row)))));
+    return el("table", {}, el("thead", {}, head), el("tbody", {}, ...body));
+  }
+  // One tooltip per host; placed under the hovered element.
+  function attachTip(host, target, content) {
+    const tip = host.querySelector(":scope > .tooltip") || host.appendChild(el("div", { class: "tooltip", hidden: true }));
+    const show = () => {
+      tip.replaceChildren(...content());
+      tip.hidden = false;
+      const hostBox = host.getBoundingClientRect();
+      const box = target.getBoundingClientRect();
+      const left = box.left - hostBox.left + host.scrollLeft;
+      tip.style.left = `${Math.max(0, Math.min(left, host.scrollWidth - 260))}px`;
+      tip.style.top = `${box.bottom - hostBox.top + 6}px`;
+    };
+    const hide = () => { tip.hidden = true; };
+    target.addEventListener("pointerenter", show);
+    target.addEventListener("focus", show);
+    target.addEventListener("pointerleave", hide);
+    target.addEventListener("blur", hide);
+  }
+  const kindRows = (byKind) => KINDS.filter((k) => byKind[k] > 0).map((k) =>
+    el("div", { class: "row" }, el("span", { class: "line-key", style: `background:${color(k)}` }), `${k} ${fmt(byKind[k])}`));
+  function stackedTrack(byKind, tokens, largest, label) {
+    const present = KINDS.filter((k) => byKind[k] > 0);
+    const track = el("div", { class: "track", tabindex: "0", style: `width:${largest ? (tokens / largest) * 100 : 0}%`,
+      "aria-label": `${label}: ${fmt(tokens)} tokens; ` + present.map((k) => `${k} ${fmt(byKind[k])}`).join(", ") });
+    for (const k of present) track.append(el("span", { style: `flex:${byKind[k]} 1 0;background:${color(k)}` }));
+    return track;
+  }
+
+  const s = data.summary;
+  const conversations = data.conversations;
+  const ok = conversations.filter((c) => !c.error);
+  const failed = conversations.filter((c) => c.error);
+  const realMessages = (c) => c.messages.filter((m) => m.message_index !== null);
+  const largestOf = (c) => realMessages(c).reduce((a, b) => (a === null || b.tokens > a.tokens ? b : a), null);
+
+  document.getElementById("title").textContent = data.model_id;
+  document.getElementById("subtitle").textContent =
+    `${fmt(s.conversations)} conversations · ${fmt(s.messages)} messages · KV cache ${data.kv_cache_dtype}` +
+    (data.add_generation_prompt ? " · with generation prompt" : "");
+
+  // Tiles.
+  const tile = (label, value, note, hero) => el("div", { class: hero ? "tile hero" : "tile" },
+    el("div", { class: "label" }, label), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
+  const ct = data.conversation_tokens;
+  const mt = data.message_tokens;
+  const tiles = document.getElementById("tiles");
+  tiles.append(tile("Total tokens", fmt(s.total_tokens), `over ${fmt(s.analysed)} conversations`, true));
+  tiles.append(tile("Per conversation, median", stat(ct.median), `mean ${stat(ct.mean)} · p90 ${stat(ct.p90)} · max ${fmt(ct.max)}`));
+  tiles.append(tile("Per message, median", stat(mt.median), `mean ${stat(mt.mean)} · p90 ${stat(mt.p90)} · max ${fmt(mt.max)}`));
+  tiles.append(tile("KV cache, all (estimate)", bytes(s.kv_cache_bytes), "sum of the conversations' caches"));
+  if (s.failed) tiles.append(tile("Failed", fmt(s.failed), "see Notes"));
+
+  // Kinds: one whole split into parts.
+  const kindTotals = KINDS.map((k) => ({ kind: k, tokens: s.tokens_by_kind[k] || 0 })).filter((p) => p.tokens > 0);
+  const kindHost = el("div", { style: "position:relative" });
+  const bar = el("div", { class: "segbar", role: "img", "aria-label": kindTotals.map((p) => `${p.kind} ${fmt(p.tokens)}`).join(", ") });
+  for (const p of kindTotals) {
+    const part = el("div", { class: "part", tabindex: "0", style: `flex:${p.tokens} 1 0;background:${color(p.kind)}`, "aria-label": `${p.kind}: ${fmt(p.tokens)} tokens` });
+    attachTip(kindHost, part, () => [el("div", { class: "value" }, `${fmt(p.tokens)} tokens`),
+      el("div", { class: "row" }, el("span", { class: "line-key", style: `background:${color(p.kind)}` }), `${p.kind} · ${pct(p.tokens / s.total_tokens)}`)]);
+    bar.append(part);
+  }
+  kindHost.prepend(bar);
+  document.getElementById("kinds-chart").append(kindHost,
+    el("div", { class: "legend" }, ...kindTotals.map((p) => el("span", { class: "key" }, swatch(p.kind), `${p.kind} · ${pct(p.tokens / s.total_tokens)}`))));
+  document.getElementById("kinds-note").textContent = "Each conversation is a separate prompt; these are the sums.";
+  document.getElementById("kinds-table").append(table([
+    { label: "Kind", value: (p) => kindCell(p.kind) },
+    { label: "Tokens", num: true, value: (p) => fmt(p.tokens) },
+    { label: "Share", num: true, value: (p) => pct(p.tokens / s.total_tokens) },
+  ], kindTotals));
+
+  // Conversations: stacked bar per conversation, expandable to its messages.
+  let order = "size";
+  let showAll = false;
+  const ordered = () => order === "size" ? [...ok].sort((a, b) => b.total_tokens - a.total_tokens) : ok;
+  const visible = () => showAll ? ordered() : ordered().slice(0, ROW_LIMIT);
+  const largestConversation = Math.max(1, ...ok.map((c) => c.total_tokens));
+  const top = ok.length ? ok.reduce((a, b) => (b.total_tokens > a.total_tokens ? b : a)) : null;
+  if (top) {
+    const m = largestOf(top);
+    document.getElementById("conv-note").textContent =
+      `Largest: ${top.conversation_id}, ${fmt(top.total_tokens)} tokens (${pct(top.share)} of all)` +
+      (m ? `; its largest message is #${m.message_index} (${m.role}), ${pct(m.share)} of it.` : ".");
+  }
+  function messageRows(c) {
+    const rows = el("div", { class: "rows" });
+    const largest = Math.max(1, ...c.messages.map((m) => m.tokens));
+    const topMessage = largestOf(c);
+    for (const m of c.messages) {
+      const label = m.message_index === null ? "end" : `#${m.message_index} ${m.role}`;
+      const track = stackedTrack(m.by_kind, m.tokens, largest, label);
+      attachTip(rows, track, () => [el("div", { class: "value" }, `${fmt(m.tokens)} tokens · ${pct(m.share)} of the conversation`),
+        el("div", { class: "row" }, m.message_index === null ? "closing template and generation prompt" : label), ...kindRows(m.by_kind),
+        m.kv_cache_bytes !== null ? el("div", { class: "row" }, `KV cache ≈ ${bytes(m.kv_cache_bytes)}`) : null]);
+      const who = m.message_index === null ? el("span", { class: "who" }, "end")
+        : el("span", { class: "who" }, el("strong", {}, `#${m.message_index}`), ` ${m.role}`, topMessage && m.message_index === topMessage.message_index ? " ★" : "");
+      rows.append(who, el("div", {}, track), el("span", { class: "val" }, el("strong", {}, fmt(m.tokens)), ` · ${pct(m.share)}`));
+    }
+    return rows;
+  }
+  function drawConversations() {
+    const host = document.getElementById("conv-chart");
+    const rows = el("div", { class: "rows" });
+    for (const c of visible()) {
+      const detail = el("div", { class: "detail", hidden: true });
+      const name = el("button", { type: "button", class: "who", "aria-expanded": "false", title: c.source || c.conversation_id }, c.conversation_id);
+      name.addEventListener("click", () => {
+        const open = detail.hidden;
+        if (open && !detail.childElementCount) detail.append(messageRows(c));
+        detail.hidden = !open;
+        name.setAttribute("aria-expanded", String(open));
+      });
+      const track = stackedTrack(c.by_kind, c.total_tokens, largestConversation, c.conversation_id);
+      const m = largestOf(c);
+      attachTip(rows, track, () => [el("div", { class: "value" }, `${fmt(c.total_tokens)} tokens · ${pct(c.share)} of all`),
+        el("div", { class: "row" }, `${c.conversation_id} · ${fmt(realMessages(c).length)} messages`), ...kindRows(c.by_kind),
+        m ? el("div", { class: "row" }, `largest: #${m.message_index} ${m.role}, ${fmt(m.tokens)} (${pct(m.share)})`) : null,
+        c.kv_cache_bytes !== null ? el("div", { class: "row" }, `KV cache ≈ ${bytes(c.kv_cache_bytes)}`) : null]);
+      rows.append(name, el("div", {}, track), el("span", { class: "val" }, el("strong", {}, fmt(c.total_tokens)), ` · ${pct(c.share)}`), detail);
+    }
+    for (const c of failed) {
+      rows.append(el("span", { class: "who" }, c.conversation_id), el("span", { class: "err" }, "✗ error, see Notes"), el("span", {}));
+    }
+    const used = KINDS.filter((k) => ok.some((c) => c.by_kind[k] > 0));
+    host.replaceChildren(rows, el("div", { class: "legend" }, ...used.map((k) => el("span", { class: "key" }, swatch(k), k)), el("span", { class: "key" }, "★ largest message")));
+    const more = document.getElementById("conv-more");
+    more.hidden = ok.length <= ROW_LIMIT;
+    more.textContent = showAll ? `Show the ${ROW_LIMIT} first` : `Show all ${fmt(ok.length)}`;
+    drawHeat();
+  }
+  document.getElementById("conv-more").addEventListener("click", () => { showAll = !showAll; drawConversations(); });
+  for (const button of document.querySelectorAll("[data-order]")) {
+    button.addEventListener("click", () => {
+      order = button.dataset.order;
+      for (const b of document.querySelectorAll("[data-order]")) b.setAttribute("aria-pressed", String(b === button));
+      drawConversations();
+    });
+  }
+  const used = KINDS.filter((k) => ok.some((c) => c.by_kind[k] > 0));
+  document.getElementById("conv-table").append(table([
+    { label: "Conversation", value: (c) => c.conversation_id },
+    { label: "Messages", num: true, value: (c) => c.error ? "—" : fmt(realMessages(c).length) },
+    { label: "Tokens", num: true, value: (c) => c.error ? "error" : fmt(c.total_tokens) },
+    { label: "Share", num: true, value: (c) => c.error ? "—" : pct(c.share) },
+    ...used.map((k) => ({ label: k, num: true, value: (c) => c.error ? "—" : fmt(c.by_kind[k] || 0) })),
+    { label: "Largest message", value: (c) => { const m = largestOf(c); return m ? `#${m.message_index} ${m.role}: ${fmt(m.tokens)} (${pct(m.share)})` : "—"; } },
+    { label: "KV cache (estimate)", num: true, value: (c) => bytes(c.kv_cache_bytes) },
+  ], conversations));
+
+  // Heatmap: conversation x message position, colour on a log scale.
+  const positions = Math.min(MAX_POSITIONS, Math.max(0, ...ok.map((c) => realMessages(c).length)));
+  const allTokens = ok.flatMap((c) => c.messages.map((m) => m.tokens)).filter((t) => t > 0);
+  const lo = Math.log(allTokens.length ? Math.max(1, Math.min(...allTokens)) : 1);
+  const hi = Math.log(Math.max(1, ...allTokens));
+  const step = (t) => hi > lo ? Math.round(((Math.log(Math.max(1, t)) - lo) / (hi - lo)) * (HEAT_STEPS - 1)) : HEAT_STEPS - 1;
+  function drawHeat() {
+    const host = document.getElementById("heat-chart");
+    const grid = el("div", { class: "heat", style: `grid-template-columns: minmax(80px, max-content) repeat(${positions}, minmax(44px, 1fr)) minmax(44px, 1fr)` });
+    grid.append(el("span", {}));
+    for (let i = 0; i < positions; i += 1) grid.append(el("span", { class: "hd" }, `#${i}`));
+    grid.append(el("span", { class: "hd" }, "end"));
+    for (const c of visible()) {
+      grid.append(el("span", { class: "name", title: c.conversation_id }, c.conversation_id));
+      const byIndex = new Map(c.messages.map((m) => [m.message_index, m]));
+      const topMessage = largestOf(c);
+      for (const index of [...Array(positions).keys(), null]) {
+        const m = byIndex.get(index);
+        if (!m) { grid.append(el("span", { class: "cell empty" })); continue; }
+        const n = step(m.tokens);
+        const isTop = topMessage && index === topMessage.message_index;
+        const label = index === null ? "end" : `#${index} ${m.role}`;
+        const cell = el("span", { class: isTop ? "cell top" : "cell", tabindex: "0",
+          style: `background:var(--heat-${n});color:var(${n >= 7 ? "--heat-ink-high" : "--heat-ink-low"})`,
+          "aria-label": `${c.conversation_id}, ${label}: ${fmt(m.tokens)} tokens${isTop ? ", largest message" : ""}` }, fmt(m.tokens));
+        attachTip(grid, cell, () => [el("div", { class: "value" }, `${fmt(m.tokens)} tokens · ${pct(m.share)} of the conversation`),
+          el("div", { class: "row" }, `${c.conversation_id} · ${index === null ? "closing template" : label}${isTop ? " · largest" : ""}`), ...kindRows(m.by_kind)]);
+        grid.append(cell);
+      }
+    }
+    const ramp = el("span", { class: "ramp" }, ...[...Array(HEAT_STEPS).keys()].map((n) => el("span", { style: `background:var(--heat-${n})` })));
+    const scale = el("div", { class: "scale" }, `${fmt(Math.exp(lo))} tokens`, ramp, `${fmt(Math.exp(hi))} (log scale)`,
+      el("span", { class: "topkey" }), "largest message of the conversation");
+    const extra = Math.max(0, ...ok.map((c) => realMessages(c).length)) - positions;
+    host.replaceChildren(grid, scale);
+    if (extra > 0) host.append(el("p", { class: "note" }, `Positions after #${positions - 1} are not shown; see the table or JSON.`));
+  }
+  const heatColumns = Math.max(0, ...ok.map((c) => realMessages(c).length));
+  document.getElementById("heat-table").append(table([
+    { label: "Conversation", value: (c) => c.conversation_id },
+    ...[...Array(heatColumns).keys()].map((i) => ({ label: `#${i}`, num: true, value: (c) => {
+      const m = c.messages.find((x) => x.message_index === i); if (!m) return "";
+      const t = largestOf(c); return `${m.role.slice(0, 1)} ${fmt(m.tokens)}${t && t.message_index === i ? "*" : ""}`; } })),
+    { label: "end", num: true, value: (c) => fmt(c.messages.filter((m) => m.message_index === null).reduce((a, m) => a + m.tokens, 0)) },
+  ], ok));
+
+  // Average message by position.
+  const posHost = document.getElementById("pos-chart");
+  const posRows = el("div", { class: "rows" });
+  const posAvg = data.by_position.map((p) => ({ ...p, avg: Object.fromEntries(KINDS.map((k) => [k, (p.by_kind[k] || 0) / p.distribution.count])) }));
+  const posLargest = Math.max(1, ...posAvg.map((p) => p.distribution.mean));
+  const roleText = (roles) => Object.keys(roles).length === 1 ? Object.keys(roles)[0] : Object.entries(roles).map(([r, n]) => `${r} ${n}`).join(", ");
+  for (const p of posAvg) {
+    const track = stackedTrack(p.avg, p.distribution.mean, posLargest, `message #${p.message_index}`);
+    attachTip(posRows, track, () => [el("div", { class: "value" }, `mean ${stat(p.distribution.mean)} tokens`),
+      el("div", { class: "row" }, `#${p.message_index} · ${roleText(p.roles)} · ${fmt(p.distribution.count)} conversations`),
+      el("div", { class: "row" }, `median ${stat(p.distribution.median)} · p90 ${stat(p.distribution.p90)} · max ${fmt(p.distribution.max)}`),
+      el("div", { class: "row" }, `largest message in ${fmt(p.largest_in)} conversations`)]);
+    posRows.append(el("span", { class: "who" }, el("strong", {}, `#${p.message_index}`), ` ${roleText(p.roles)}`), el("div", {}, track),
+      el("span", { class: "val" }, el("strong", {}, stat(p.distribution.mean)), ` · n=${fmt(p.distribution.count)}`));
+  }
+  posHost.append(posRows);
+  document.getElementById("pos-table").append(table([
+    { label: "Msg", num: true, value: (p) => `#${p.message_index}` },
+    { label: "Roles", value: (p) => roleText(p.roles) },
+    { label: "Conversations", num: true, value: (p) => fmt(p.distribution.count) },
+    { label: "Median", num: true, value: (p) => stat(p.distribution.median) },
+    { label: "Mean", num: true, value: (p) => stat(p.distribution.mean) },
+    { label: "p90", num: true, value: (p) => stat(p.distribution.p90) },
+    { label: "Max", num: true, value: (p) => fmt(p.distribution.max) },
+    { label: "Largest in", num: true, value: (p) => fmt(p.largest_in) },
+  ], data.by_position));
+
+  // Roles.
+  const roles = data.by_role;
+  const withLargest = ok.filter((c) => largestOf(c)).length;
+  const leader = roles.length ? roles.reduce((a, b) => (b.largest_in > a.largest_in ? b : a)) : null;
+  if (leader) document.getElementById("role-note").textContent =
+    `The largest message is a ${leader.role} message in ${fmt(leader.largest_in)} of ${fmt(withLargest)} conversations.`;
+  const roleRows = el("div", { class: "rows" });
+  const roleLargest = Math.max(1, ...roles.map((r) => r.tokens));
+  for (const r of roles) {
+    const track = stackedTrack(r.by_kind, r.tokens, roleLargest, r.role);
+    attachTip(roleRows, track, () => [el("div", { class: "value" }, `${fmt(r.tokens)} tokens · ${pct(r.share)} of all`),
+      el("div", { class: "row" }, `${r.role} · ${fmt(r.messages)} messages`), ...kindRows(r.by_kind)]);
+    roleRows.append(el("span", { class: "who" }, el("strong", {}, r.role)), el("div", {}, track), el("span", { class: "val" }, el("strong", {}, fmt(r.tokens)), ` · ${pct(r.share)}`));
+  }
+  document.getElementById("role-chart").append(roleRows);
+  document.getElementById("role-table").append(table([
+    { label: "Role", value: (r) => r.role },
+    { label: "Messages", num: true, value: (r) => fmt(r.messages) },
+    { label: "Tokens", num: true, value: (r) => fmt(r.tokens) },
+    { label: "Share", num: true, value: (r) => pct(r.share) },
+    { label: "Median", num: true, value: (r) => stat(r.distribution.median) },
+    { label: "Mean", num: true, value: (r) => stat(r.distribution.mean) },
+    { label: "Max", num: true, value: (r) => fmt(r.distribution.max) },
+    { label: "Largest in", num: true, value: (r) => `${fmt(r.largest_in)} of ${fmt(withLargest)}` },
+  ], roles));
+
+  // Largest messages.
+  document.getElementById("largest-table").append(table([
+    { label: "Conversation", value: (e) => e.conversation_id },
+    { label: "Msg", num: true, value: (e) => `#${e.message.message_index}` },
+    { label: "Role", value: (e) => e.message.role },
+    { label: "Tokens", num: true, value: (e) => fmt(e.message.tokens) },
+    { label: "Of its conversation", num: true, value: (e) => pct(e.message.share) },
+    { label: "By kind", value: (e) => kindsText(e.message.by_kind) },
+  ], data.largest_messages));
+
+  // Notes.
+  const notes = document.getElementById("notes");
+  for (const c of failed) notes.append(el("div", { class: "warning" }, el("span", { class: "icon critical", "aria-hidden": "true" }, "✗"), el("span", { class: "label" }, "Error"), el("span", {}, `${c.conversation_id}: ${c.error}`)));
+  for (const c of ok.filter((x) => x.warnings.length)) {
+    for (const w of c.warnings) notes.append(el("div", { class: "warning" }, el("span", { class: "icon", "aria-hidden": "true" }, "⚠"), el("span", { class: "label" }, "Warning"), el("span", {}, `${c.conversation_id}: ${w}`)));
+  }
+  notes.append(el("p", { class: "muted" }, "A message includes its role header and the previous end-of-turn marker; 'end' is the closing template and generation prompt. Content counts are exact; the template split at message boundaries can differ from the chat template's own turn boundaries by a few tokens. Each conversation is analysed as a separate prompt; the KV-cache total is the memory to hold all of their caches at once."));
+
+  // Theme toggle: auto -> light -> dark.
+  const themes = ["auto", "light", "dark"];
+  const toggle = document.getElementById("theme-toggle");
+  let theme = 0;
+  const setTheme = (name) => {
+    theme = themes.indexOf(name);
+    if (name === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = name;
+    toggle.textContent = `Theme: ${name}`;
+  };
+  toggle.addEventListener("click", () => setTheme(themes[(theme + 1) % themes.length]));
+  const initial = new URLSearchParams(location.search).get("theme");
+  if (initial === "light" || initial === "dark") setTheme(initial);
+
+  document.getElementById("download-json").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const link = el("a", { href: URL.createObjectURL(blob), download: "conversations.json" });
+    document.body.append(link); link.click(); link.remove();
+  });
+  for (const button of document.querySelectorAll("[data-toggle]")) {
+    const target = document.getElementById(button.dataset.toggle);
+    button.setAttribute("aria-controls", target.id);
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => {
+      target.hidden = !target.hidden;
+      button.textContent = target.hidden ? "Show table" : "Hide table";
+      button.setAttribute("aria-expanded", String(!target.hidden));
+    });
+  }
+  drawConversations();
+})();
+</script>
+</body>
+</html>
