@@ -30,6 +30,10 @@ behaviour).
   messages, `--messages FILE.json` reads a whole conversation, `-f
   messages-csv` writes one row per message, and `compare` adds a tokens-per-
   message table.
+- Token growth curves: `mllm-tokens sweep image|video|audio -m MODEL ...`
+  analyses synthetic images of several sizes, or videos or audio of several
+  durations, with each model, and writes a table, CSV, JSON, or an HTML page
+  with line charts of tokens and KV cache. In Python: `mllm_tokens.sweep`.
 
 ## [0.8.0] - 2026-12-02
 

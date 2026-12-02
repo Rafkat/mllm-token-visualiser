@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface-1: #fcfcfb;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  --hover-wash: rgba(11, 11, 11, 0.04);
+  --status-warning: #fab219;
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+  --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface-1: #1a1a19;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+    --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface-1: #1a1a19;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+  --grid: #2c2c2a; --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+  --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--page); color: var(--text-primary);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px;
+}
+main { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+header .titles { flex: 1 1 420px; min-width: 0; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.subtitle { color: var(--text-secondary); margin: 2px 0 0; }
+.actions { display: flex; gap: 8px; }
+button {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+button:hover { background: var(--hover-wash); }
+button:focus-visible, svg:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; min-width: 0; }
+.card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
+.card-head p { color: var(--text-secondary); margin: 0; flex: 1 1 260px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-secondary); }
+.legend .key { display: inline-flex; align-items: center; gap: 6px; }
+.line-key { width: 14px; height: 2px; border-radius: 1px; display: inline-block; flex: none; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; }
+.chart svg text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
+.tooltip {
+  position: absolute; pointer-events: none; z-index: 2; min-width: 200px; max-width: 360px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px;
+}
+.tooltip .head { font-weight: 600; color: var(--text-primary); margin-bottom: 4px; }
+.tooltip .row { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.tooltip .row .v { margin-left: auto; padding-left: 12px; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.note { color: var(--text-muted); font-size: 12px; margin: 6px 0 0; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table-wrap { overflow-x: auto; }
+.warning { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+.warning .icon { color: var(--status-warning); font-weight: 700; flex: none; }
+.warning .label { font-weight: 600; flex: none; }
+.muted { color: var(--text-muted); }
+[hidden] { display: none !important; }
+@media print { .actions { display: none; } .viz-root { background: #fff; } }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<main id="app">
+  <header>
+    <div class="titles">
+      <h1 id="title"></h1>
+      <p class="subtitle" id="subtitle"></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="theme-toggle">Theme: auto</button>
+      <button type="button" id="download-json">Download JSON</button>
+    </div>
+  </header>
+  <div class="legend" id="legend" aria-label="Models"></div>
+  <section class="card" aria-labelledby="tokens-title">
+    <div class="card-head">
+      <h2 id="tokens-title"></h2>
+      <p id="tokens-note"></p>
+    </div>
+    <div class="chart" id="tokens-chart"></div>
+  </section>
+  <section class="card" aria-labelledby="kv-title">
+    <div class="card-head">
+      <h2 id="kv-title">KV cache (estimate)</h2>
+      <p>Whole prompt: the input, the instruction, and the chat template.</p>
+    </div>
+    <div class="chart" id="kv-chart"></div>
+  </section>
+  <section class="card" aria-labelledby="table-title">
+    <div class="card-head">
+      <h2 id="table-title">All points</h2>
+      <button type="button" data-toggle="points-table">Show table</button>
+    </div>
+    <div class="table-wrap" id="points-table" hidden></div>
+  </section>
+  <section class="card" aria-labelledby="notes-title" id="notes-card">
+    <div class="card-head"><h2 id="notes-title">Notes</h2></div>
+    <div id="notes"></div>
+  </section>
+</main>
+</div>
+<script type="application/json" id="sweep-payload">__PAYLOAD__</script>
+<script>
+(() => {
+  "use strict";
+  const data = JSON.parse(document.getElementById("sweep-payload").textContent);
+  const SVG = "http://www.w3.org/2000/svg";
+  const nf = new Intl.NumberFormat("en-US");
+  const fmt = (n) => nf.format(n);
+  const color = (i) => `var(--series-${(i % 8) + 1})`;
+  function formatBytes(value) {
+    if (value === null || value === undefined) return "—";
+    let size = value;
+    for (const unit of ["B", "KiB", "MiB", "GiB"]) {
+      if (size < 1024 || unit === "GiB") return unit === "B" ? `${fmt(Math.round(size))} B` : `${size.toFixed(2)} ${unit}`;
+      size /= 1024;
+    }
+  }
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "style") node.style.cssText = value;
+      else node.setAttribute(key, value === true ? "" : value);
+    }
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+  function svg(tag, attrs = {}, text) {
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  const shortName = (model) => {
+    const name = model.includes("/") ? model.split("/").pop() : model;
+    return name.length > 26 ? name.slice(0, 25) + "…" : name;
+  };
+
+  const models = data.models;
+  const points = data.points;
+  const labels = [...new Map(points.map((p) => [p.label, p.x])).entries()]
+    .sort((a, b) => a[1] - b[1]);
+  const byModel = (model) => labels.map(([label]) => points.find((p) => p.model_id === model && p.label === label));
+  const media = data.modality;
+
+  document.getElementById("title").textContent = `Token growth: ${media}`;
+  const settings = data.settings;
+  const sub = [
+    media === "video" ? `${settings.width}×${settings.height} at ${settings.fps} fps, synthetic` : null,
+    media === "audio" ? `${fmt(settings.sample_rate)} Hz mono, synthetic` : null,
+    media === "image" ? "synthetic PNG images" : null,
+    `prompt “${data.prompt}”`,
+    `KV cache in ${settings.kv_cache_dtype}`,
+  ].filter(Boolean);
+  document.getElementById("subtitle").textContent = sub.join(" · ");
+  document.getElementById("tokens-title").textContent = `${media[0].toUpperCase()}${media.slice(1)} tokens`;
+  document.getElementById("tokens-note").textContent = `Positions of the ${media} itself, as the processor creates them.`;
+
+  const legend = document.getElementById("legend");
+  if (models.length > 1) {
+    models.forEach((model, i) => legend.append(el("span", { class: "key" }, el("span", { class: "line-key", style: `background:${color(i)}` }), model)));
+  } else legend.hidden = true;
+
+  function niceMax(value) {
+    if (value <= 0) return 1;
+    const mag = 10 ** Math.floor(Math.log10(value));
+    for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (value <= m * mag) return m * mag;
+    return 10 * mag;
+  }
+  function ticks(max, count) {
+    const raw = max / Math.max(1, count);
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    let step = 10 * mag;
+    for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * mag) { step = m * mag; break; }
+    const out = [];
+    for (let t = 0; t <= max + step * 1e-9; t += step) out.push(+t.toFixed(10));
+    return out;
+  }
+  const compact = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${+(n / 1e3).toFixed(1)}K` : fmt(n);
+  const xFormat = (x) => media === "image" ? `${+x.toFixed(2)}` : `${+x.toFixed(1)}`;
+
+  function drawChart(host, raw, valueFormat, axisFor) {
+    host.replaceChildren();
+    const series = models.map((model, i) => ({ model, i, pts: byModel(model) }));
+    const rawValues = series.flatMap((s) => s.pts.map((p) => (p ? raw(p) : null))).filter((v) => v !== null && v !== undefined);
+    if (!rawValues.length) { host.append(el("p", { class: "muted" }, "No values to plot.")); return; }
+    // Plot in axis units (for bytes: one binary unit), so ticks are round.
+    const axis = axisFor(Math.max(...rawValues));
+    const value = (p) => { const v = raw(p); return v === null || v === undefined ? v : v / axis.scale; };
+    const values = rawValues.map((v) => v / axis.scale);
+    const axisFormat = axis.format;
+    const direct = models.length <= 4;
+    const width = Math.max(360, host.clientWidth);
+    const left = 76, right = direct ? Math.min(190, width * 0.28) : 16, top = 12, bottom = 44;
+    const height = 300;
+    const plotW = width - left - right, plotH = height - top - bottom;
+    const maxX = Math.max(...labels.map(([, x]) => x));
+    const yMax = niceMax(Math.max(...values));
+    const xs = (x) => left + (x / maxX) * plotW;
+    const ys = (y) => top + plotH - (y / yMax) * plotH;
+    const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, tabindex: "0", role: "img",
+      "aria-label": `Line chart, ${models.length} model(s), ${labels.length} inputs. Use the arrow keys to step through inputs.` });
+
+    for (const t of ticks(yMax, 5)) {
+      root.append(svg("line", { x1: left, x2: left + plotW, y1: ys(t), y2: ys(t), stroke: "var(--grid)", "stroke-width": 1 }));
+      root.append(svg("text", { x: left - 8, y: ys(t) + 4, "text-anchor": "end", fill: "var(--text-muted)", style: "font-variant-numeric: tabular-nums" }, axisFormat(t)));
+    }
+    root.append(svg("line", { x1: left, x2: left + plotW, y1: top + plotH, y2: top + plotH, stroke: "var(--axis)", "stroke-width": 1 }));
+    for (const t of ticks(maxX, Math.max(2, Math.floor(plotW / 80)))) {
+      root.append(svg("line", { x1: xs(t), x2: xs(t), y1: top + plotH, y2: top + plotH + 4, stroke: "var(--axis)" }));
+      root.append(svg("text", { x: xs(t), y: top + plotH + 18, "text-anchor": t === 0 ? "start" : "middle", fill: "var(--text-muted)", style: "font-variant-numeric: tabular-nums" }, xFormat(t)));
+    }
+    root.append(svg("text", { x: left + plotW / 2, y: height - 6, "text-anchor": "middle", fill: "var(--text-secondary)" }, data.x_label));
+
+    const cross = svg("line", { y1: top, y2: top + plotH, stroke: "var(--text-secondary)", "stroke-width": 1, visibility: "hidden" });
+    root.append(cross);
+
+    const ends = [];
+    for (const s of series) {
+      let d = "", open = false;
+      s.pts.forEach((p, k) => {
+        const v = p ? value(p) : null;
+        if (v === null || v === undefined) { open = false; return; }
+        d += `${open ? "L" : "M"}${xs(labels[k][1]).toFixed(1)},${ys(v).toFixed(1)}`;
+        open = true;
+      });
+      root.append(svg("path", { d, fill: "none", stroke: color(s.i), "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      s.pts.forEach((p, k) => {
+        const v = p ? value(p) : null;
+        if (v === null || v === undefined) return;
+        root.append(svg("circle", { cx: xs(labels[k][1]), cy: ys(v), r: 4, fill: color(s.i), stroke: "var(--surface-1)", "stroke-width": 2 }));
+      });
+      const last = [...s.pts].reverse().find((p) => p && value(p) !== null && value(p) !== undefined);
+      if (last) ends.push({ s, y: ys(value(last)), text: shortName(s.model) });
+    }
+    if (direct) {
+      ends.sort((a, b) => a.y - b.y);
+      for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 14);
+      const overflow = ends.length ? ends[ends.length - 1].y - (top + plotH) : 0;
+      if (overflow > 0) for (const e of ends) e.y -= overflow;
+      for (const e of ends) root.append(svg("text", { x: left + plotW + 8, y: e.y + 4, fill: "var(--text-secondary)" }, e.text));
+    }
+
+    const tip = el("div", { class: "tooltip", hidden: true });
+    let index = -1;
+    function show(k) {
+      index = k;
+      const [label, x] = labels[k];
+      const cx = xs(x);
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      const rows = series.map((s) => ({ s, p: s.pts[k] }))
+        .sort((a, b) => (b.p && value(b.p) !== null ? value(b.p) : -1) - (a.p && value(a.p) !== null ? value(a.p) : -1));
+      tip.replaceChildren(el("div", { class: "head" }, label),
+        ...rows.map(({ s, p }) => {
+          const v = p ? value(p) : null;
+          const extra = p && p.frames !== null && media === "video" ? ` (${fmt(p.frames)} frames)` : "";
+          const text = p && p.error ? "error" : v === null || v === undefined ? "—" : valueFormat(raw(p)) + extra;
+          return el("div", { class: "row" }, el("span", { class: "line-key", style: `background:${color(s.i)}` }), shortName(s.model), el("span", { class: "v" }, text));
+        }));
+      tip.hidden = false;
+      const tipW = 260;
+      tip.style.left = `${Math.max(0, Math.min(cx + 12, host.clientWidth - tipW))}px`;
+      tip.style.top = `${top}px`;
+    }
+    function hide() { tip.hidden = true; cross.setAttribute("visibility", "hidden"); }
+    root.addEventListener("pointermove", (event) => {
+      const box = root.getBoundingClientRect();
+      const px = event.clientX - box.left;
+      if (px < left - 10 || px > left + plotW + 10) { hide(); return; }
+      let best = 0;
+      labels.forEach(([, x], k) => { if (Math.abs(xs(x) - px) < Math.abs(xs(labels[best][1]) - px)) best = k; });
+      show(best);
+    });
+    root.addEventListener("pointerleave", hide);
+    root.addEventListener("focus", () => show(index < 0 ? 0 : index));
+    root.addEventListener("blur", hide);
+    root.addEventListener("keydown", (event) => {
+      if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === "Home") show(0);
+      else if (event.key === "End") show(labels.length - 1);
+      else show(Math.min(labels.length - 1, Math.max(0, index + (event.key === "ArrowRight" ? 1 : -1))));
+    });
+    host.append(root, tip);
+  }
+
+  const tokensHost = document.getElementById("tokens-chart");
+  const kvHost = document.getElementById("kv-chart");
+  const tokenAxis = () => ({ scale: 1, format: compact });
+  function byteAxis(max) {
+    let k = 0;
+    while (k < 3 && max / 1024 ** (k + 1) >= 1) k += 1;
+    const unit = ["B", "KiB", "MiB", "GiB"][k];
+    return { scale: 1024 ** k, format: (t) => `${nf.format(+t.toFixed(2))} ${unit}` };
+  }
+  function drawAll() {
+    drawChart(tokensHost, (p) => p.media_tokens, fmt, tokenAxis);
+    drawChart(kvHost, (p) => p.kv_cache_bytes, formatBytes, byteAxis);
+  }
+
+  const columns = ["Model", "Input", `${media} tokens`, ...(media === "video" ? ["Frames"] : []), "Total tokens", "KV cache"];
+  const head = el("tr", {}, ...columns.map((c, k) => el("th", { class: k > 1 ? "num" : null, scope: "col" }, c)));
+  const body = models.flatMap((model) => byModel(model).filter(Boolean).map((p) => el("tr", {},
+    el("td", {}, model), el("td", {}, p.label),
+    el("td", { class: "num" }, p.error ? "error" : fmt(p.media_tokens)),
+    ...(media === "video" ? [el("td", { class: "num" }, p.frames === null ? "—" : fmt(p.frames))] : []),
+    el("td", { class: "num" }, p.error ? "—" : fmt(p.total_tokens)),
+    el("td", { class: "num" }, formatBytes(p.kv_cache_bytes)))));
+  document.getElementById("points-table").append(el("table", {}, el("thead", {}, head), el("tbody", {}, ...body)));
+
+  const notes = document.getElementById("notes");
+  const errors = points.filter((p) => p.error);
+  for (const p of errors) notes.append(el("div", { class: "warning" }, el("span", { class: "icon", "aria-hidden": "true" }, "⚠"), el("span", { class: "label" }, `${p.model_id}, ${p.label}:`), el("span", {}, p.error)));
+  const warned = new Map();
+  for (const p of points) for (const w of p.warnings || []) warned.set(`${p.model_id}: ${w}`, true);
+  for (const w of warned.keys()) notes.append(el("div", { class: "warning" }, el("span", { class: "icon", "aria-hidden": "true" }, "⚠"), el("span", { class: "label" }, "Warning"), el("span", {}, w)));
+  notes.append(el("p", { class: "muted" }, "Inputs are generated, so counts depend only on their size, duration, and frame rate. Content-dependent pruning (such as Nemotron's Efficient Video Sampling) is not reflected. The KV cache is an architectural estimate for the whole prompt."));
+
+  const themes = ["auto", "light", "dark"];
+  const toggle = document.getElementById("theme-toggle");
+  let theme = 0;
+  toggle.addEventListener("click", () => {
+    theme = (theme + 1) % themes.length;
+    if (themes[theme] === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = themes[theme];
+    toggle.textContent = `Theme: ${themes[theme]}`;
+  });
+  const initial = new URLSearchParams(location.search).get("theme");
+  if (initial === "light" || initial === "dark") {
+    theme = themes.indexOf(initial);
+    document.documentElement.dataset.theme = initial;
+    toggle.textContent = `Theme: ${initial}`;
+  }
+  document.getElementById("download-json").addEventListener("click", () => {
+    const { models: _m, ...result } = data;
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json" });
+    const link = el("a", { href: URL.createObjectURL(blob), download: `token-sweep-${media}.json` });
+    document.body.append(link); link.click(); link.remove();
+  });
+  for (const button of document.querySelectorAll("[data-toggle]")) {
+    const target = document.getElementById(button.dataset.toggle);
+    button.setAttribute("aria-controls", target.id);
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => {
+      target.hidden = !target.hidden;
+      button.textContent = target.hidden ? "Show table" : "Hide table";
+      button.setAttribute("aria-expanded", String(!target.hidden));
+    });
+  }
+
+  drawAll();
+  let frame = 0, drawnWidth = tokensHost.clientWidth;
+  new ResizeObserver(() => {
+    if (tokensHost.clientWidth === drawnWidth) return;
+    drawnWidth = tokensHost.clientWidth;
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(drawAll);
+  }).observe(document.getElementById("app"));
+})();
+</script>
+</body>
+</html>
