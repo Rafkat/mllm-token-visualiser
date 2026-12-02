@@ -20,6 +20,10 @@ GEMMA_PLACEHOLDERS = {
 
 
 class Gemma4Adapter(ModelAdapter):
+    # Gemma4Processor returns one position row per 16 px patch, pooled into
+    # soft tokens by the model (pooling_kernel_size**2 patches per token).
+    POSITIONS_ARE_POOLED = False
+
     ASSUMPTIONS = (
         "Audio support is read from config.audio_config: a checkpoint has an "
         "audio encoder when it is set. Without that attribute it is inferred "
@@ -129,8 +133,7 @@ class Gemma4Adapter(ModelAdapter):
         if position_ids is None:
             token_counts = []
         else:
-            media_processor = getattr(self.processor, f"{modality}_processor")
-            pooling_area = media_processor.pooling_kernel_size**2
+            pooling_area = self._pooling_area(modality)
             token_counts = [
                 patches // pooling_area
                 for patches, _ in _patches_per_item(inputs, modality)
@@ -175,13 +178,20 @@ class Gemma4Adapter(ModelAdapter):
             sources, _patches_per_item(inputs, modality), strict=False
         ):
             item: dict[str, Any] = {"patches": patches}
-            if isinstance(pooling, int):
+            if isinstance(pooling, int) and not self.POSITIONS_ARE_POOLED:
                 item["pooling_kernel_size"] = pooling
             if frames is not None:
                 item["frames_sampled"] = frames
             properties[(source.message_index, source.content_index)] = item
 
         return properties
+
+    def _pooling_area(self, modality: MediaModality) -> int:
+        """Valid ``*_position_ids`` rows per soft token."""
+        if self.POSITIONS_ARE_POOLED:
+            return 1
+        media_processor = getattr(self.processor, f"{modality}_processor")
+        return media_processor.pooling_kernel_size**2
 
     def _kv_cache_config(self) -> Any:
         return self.config.text_config
@@ -225,6 +235,19 @@ class Gemma4Adapter(ModelAdapter):
         if isinstance(config.sliding_window, int):
             dims["sliding_window"] = config.sliding_window
         return dims
+
+
+class Gemma4UnifiedAdapter(Gemma4Adapter):
+    """Gemma 4 12B (``model_type`` ``gemma4_unified``).
+
+    Its processor merges each 3x3 block of 16 px patches into one 48 px patch
+    before the model sees it, so every valid ``*_position_ids`` row is one
+    soft token (padding rows are -1). Audio is raw 16 kHz samples, one token
+    per 640 samples (25 per second), counted from the placeholders. The text
+    decoder has the same KV-cache layout fields as the other Gemma 4 models.
+    """
+
+    POSITIONS_ARE_POOLED = True
 
 
 @dataclass(frozen=True, slots=True)

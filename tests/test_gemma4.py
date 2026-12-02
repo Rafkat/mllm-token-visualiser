@@ -7,6 +7,7 @@ import torch
 from mllm_tokens import Audio, Image, Message, Text, TokenSegment, Video
 from mllm_tokens.adapters.gemma4 import (
     Gemma4Adapter,
+    Gemma4UnifiedAdapter,
     _patches_per_item,
     gemma4_kv_layers,
 )
@@ -81,6 +82,37 @@ def test_gemma4_builds_all_modality_segments() -> None:
         + report.audio_tokens
         + report.template_tokens
     )
+
+
+def test_gemma4_unified_counts_pooled_position_rows_as_tokens() -> None:
+    # The 12B processor returns one row per soft token (patches already merged
+    # 3x3), so rows are not divided by pooling_kernel_size**2.
+    processor = make_processor("all")
+    processor.image_processor.pooling_kernel_size = 3
+    processor.video_processor.pooling_kernel_size = 3
+    adapter = Gemma4UnifiedAdapter("google/gemma-4-12B-it", processor, WITH_AUDIO)
+    adapter._kv_cache_bytes = Mock(side_effect=lambda total, dtype: total * 1024)
+
+    report = adapter.analyze(
+        [
+            Message.user(
+                Text("Describe"),
+                Image("image.jpg"),
+                Audio("audio.wav"),
+                Video("video.mp4"),
+            )
+        ]
+    )
+
+    assert report.image_tokens == 16
+    assert report.video_tokens == 32
+    image, _, video = report.media
+    assert image.properties == {"patches": 16}
+    assert video.properties == {
+        "patches": 32,
+        "frames_sampled": 2,
+        "tokens_per_frame": 16,
+    }
 
 
 AUDIO_MESSAGE = [Message.user(Text("Transcribe this"), Audio("audio.wav"))]
