@@ -252,10 +252,10 @@ Build the distribution:
 uv build
 ```
 
-Install the built wheel (version 0.8.0) into another uv project:
+Install the built wheel (version 0.9.0) into another uv project:
 
 ```bash
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.8.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.9.0-py3-none-any.whl
 ```
 
 ### FFmpeg and video support
@@ -696,7 +696,7 @@ mkdir test_project
 cd test_project
 uv init
 uv python pin 3.12
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.8.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.9.0-py3-none-any.whl
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 
