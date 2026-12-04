@@ -43,9 +43,13 @@ class Analyzer:
         # Resolve before loading the processor so unsupported models fail fast.
         adapter_class = resolve_adapter_class(model_id, config)
 
-        processor = AutoProcessor.from_pretrained(
+        processor = adapter_class.load_processor(
             model_id, trust_remote_code=trust_remote_code, **processor_kwargs
         )
+        if processor is None:
+            processor = AutoProcessor.from_pretrained(
+                model_id, trust_remote_code=trust_remote_code, **processor_kwargs
+            )
 
         adapter = adapter_class(
             model_id=model_id,
