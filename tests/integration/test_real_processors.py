@@ -186,6 +186,51 @@ def test_qwen3_5_counts_like_its_processor() -> None:
     assert report.warnings == ()
 
 
+def test_qwen4_counts_like_its_processor() -> None:
+    import importlib.util
+
+    import transformers
+    from packaging.version import Version
+
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for Qwen4's processor")
+    if Version(transformers.__version__) < Version("5.26"):
+        pytest.skip("Qwen4 needs Transformers 5.26 or newer")
+    if not all(importlib.util.find_spec(n) for n in ("tiktoken", "xgrammar")):
+        pytest.skip("Qwen4's processor needs tiktoken and xgrammar")
+
+    analyzer = Analyzer.from_pretrained("Qwen/Qwen4-35B-A3B", trust_remote_code=True)
+    report = analyzer.analyze([Message.user(IMAGE, VIDEO, Text("Describe both."))])
+    processor = analyzer._adapter.processor
+    config = analyzer._adapter.config
+    inputs = processor.apply_chat_template(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "path": str(IMAGE.path)},
+                    {"type": "video", "path": str(VIDEO.path)},
+                    {"type": "text", "text": "Describe both."},
+                ],
+            }
+        ],
+        tokenize=True,
+        add_generation_prompt=True,
+        return_dict=True,
+        return_tensors="pt",
+    )
+    ids = inputs["input_ids"][0].tolist()
+
+    assert report.total_tokens == len(ids)
+    assert report.image_tokens == ids.count(config.image_token_id) == 192
+    assert report.video_tokens == ids.count(config.video_token_id)
+    # 10 of 40 layers are indexed attention: 10 x (2 x 2 x 256 x 2) bytes,
+    # plus 10 x 128 x 2 bytes of indexer keys per 4 positions.
+    assert report.kv_cache_bytes_per_token == 20_480 + 640
+    assert report.metadata["max_position_embeddings"] == 1_048_576
+    assert report.warnings == ()
+
+
 def test_minicpmo45_samples_video_like_minicpmo_utils() -> None:
     if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
         pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for MiniCPM-o")

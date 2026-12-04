@@ -24,11 +24,14 @@ The library distinguishes user text, modality positions, chat-template overhead,
 | Qwen3-VL | ✅ | ✅ | ✅ | — | Implemented |
 | Qwen3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented |
 | Qwen3.5 / 3.6 / 3.8 | ✅ | ✅ | ✅ | — | Implemented |
+| Qwen4 (and Qwen3.8-Flash-Next) | ✅ | ✅ | ✅ | — | Implemented (Transformers 5.26+, remote code) |
 | MiniCPM-o 4.5 | ✅ | ✅ | ✅ | ✅ | Implemented |
 | Gemma 4 | ✅ | ✅ | Checkpoint-dependent | Checkpoint-dependent | Implemented |
 | NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented |
 
 Qwen3.5, 3.6, and 3.8 (`model_type` `qwen3_5` and `qwen3_5_moe`, 0.8B to 397B) use Qwen3-VL's processor, so images and video are counted the same way (192 image and 11,200 video tokens on the sample files, matching the processor's placeholders). Their decoders are hybrid: only every fourth layer is full attention, and the others are linear-attention (Gated DeltaNet) layers with a fixed-size state. The KV-cache estimate counts the full-attention layers only (32 KiB per token in bfloat16 for Qwen3.5-9B, where counting all 32 layers would give 128 KiB); this matches the keys and values a Transformers `DynamicCache` holds, and the fixed-size linear-attention state is not included.
+
+Qwen4 (`qwen4`, `qwen4_moe`; 1,048,576-token context) and Qwen3.8-Flash-Next (`qwen4_exp`) need Transformers 5.26 or newer. Qwen4's processor is remote code (`--trust-remote-code`) that renders the chat in Python and needs `pip install tiktoken xgrammar`; its image and video counts match Qwen3.5's on the sample files. Their hybrid decoders use `indexed_attention` layers, which keep keys and values per position, plus an indexer that caches one compressed key per four positions: 21,120 bytes per token in bfloat16 for Qwen4-35B-A3B (10 of 40 layers). This matches the growth of a Transformers cache measured on a small model with the same layer layout; the uncompressed indexer tail of fewer than four positions is not included.
 
 Gemma 4 modality support depends on the selected checkpoint and its processor. The adapter can account for image, video, and audio placeholders when the checkpoint supports them. Audio support is read from `config.audio_config`, so local paths and renamed fine-tunes work: it is set for E2B, E4B, and 12B, and null for 26B-A4B and 31B. Only a config without that attribute falls back to the model ID, with a warning. The 12B checkpoint (`model_type` `gemma4_unified`) has its own adapter: its processor merges each 3×3 block of 16 px patches before the model sees them, so each valid position row is one token (on the sample files: 266 image tokens, 32 frames × 60 video tokens, and 625 audio tokens, 25 per second).
 
@@ -466,6 +469,7 @@ Some chat templates render earlier turns differently from how the model generate
 | Qwen3-VL-8B | 11,679 (message 4) | 11,652 / 11,886 | none (message 5 has audio, which Qwen3-VL does not accept) |
 | Qwen3-Omni | 11,805 | 11,778 / 23,476 | none |
 | Qwen3.5-9B | 11,684 (message 4) | 11,670 / 11,890 | message 3: the generation prompt opens `<think>\n`, which earlier answers lose; 19 cached tokens dropped (message 5 has audio, which Qwen3.5 does not accept) |
+| Qwen4-35B-A3B (Transformers 5.26) | 11,696 (message 4) | 11,667 / 11,916 | none: earlier answers are rendered as generated (message 5 has audio, which Qwen4 does not accept) |
 | MiniCPM-o 4.5 | 2,124 | 2,213 / 4,067 | message 5: the generation prompt's empty `<think></think>` block is dropped from earlier answers. Message 3: the adapter passes `use_image_id=False` once a video is present (the model card's video setting), which re-renders the earlier image; 116 cached tokens dropped in total |
 | Nemotron 3 Nano Omni | 17,686 | 17,659 / 38,388 | none |
 

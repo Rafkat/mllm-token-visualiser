@@ -13,6 +13,10 @@ behaviour).
   They use Qwen3-VL's processor; the KV-cache estimate counts only the
   full-attention layers of their hybrid decoders (one in four), as a
   Transformers cache holds them.
+- Qwen4 (`qwen4`, `qwen4_moe`) and Qwen3.8-Flash-Next (`qwen4_exp`), with
+  Transformers 5.26+. Qwen4's processor is remote code and needs `tiktoken`
+  and `xgrammar`. The KV-cache estimate counts the `indexed_attention`
+  layers' keys and values plus the indexer's compressed keys.
 
 ## [0.10.0] - 2026-12-04
 
