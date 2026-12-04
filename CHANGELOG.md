@@ -36,6 +36,11 @@ behaviour).
   memory budget (`--memory 8GiB`), with `--reserve` tokens for the answer.
   Each count is an exact analysis of a synthetic input. In Python:
   `mllm_tokens.fit.fit()`.
+- Conversation sets by turn: `ConversationSetReport.by_turn()`, a "By turn"
+  table, a `turn` column in the messages CSV, and a "By turn" view of the
+  HTML heatmap. A turn starts at each user message (`system`, `user 1`,
+  `assistant 1`, ...), so conversations with and without a system prompt
+  line up.
 
 ### Fixed
 

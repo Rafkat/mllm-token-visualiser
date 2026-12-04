@@ -141,6 +141,51 @@ def test_by_position_and_largest_messages(result) -> None:
     ]
 
 
+def test_by_turn_lines_up_conversations_with_and_without_a_system_prompt(
+    result,
+) -> None:
+    # Position 0 is a system message in "a" and a user message in "b"; the
+    # turns line them up.
+    turns = {t.turn: t for t in result.by_turn()}
+
+    assert list(turns) == ["system", "user 1", "assistant 1"]
+    assert (turns["user 1"].conversations, turns["user 1"].distribution.total) == (
+        2,
+        47,
+    )
+    assert turns["user 1"].largest_in == 2
+    assert turns["assistant 1"].distribution.median == 9.0
+    assert turns["system"].conversations == 1
+
+
+def test_turn_labels_add_messages_with_one_label() -> None:
+    from mllm_tokens.conversations import ConversationSetReport, ConversationStats
+    from mllm_tokens.report import MessageTokens
+
+    def message(index, role, tokens):
+        return MessageTokens(
+            index, role, tokens, by_kind={"text": tokens}, share=tokens / 30
+        )
+
+    # An assistant greeting before the first user message, then two
+    # assistant messages answering one user message.
+    stats = ConversationStats(
+        "x",
+        total_tokens=30,
+        messages=(
+            message(0, "assistant", 3),
+            message(1, "user", 5),
+            message(2, "assistant", 10),
+            message(3, "assistant", 12),
+        ),
+    )
+    turns = ConversationSetReport("m", (stats,)).by_turn()
+
+    assert [t.turn for t in turns] == ["assistant 0", "user 1", "assistant 1"]
+    assert (turns[2].messages, turns[2].distribution.total) == (2, 22)
+    assert turns[2].largest_in == 1
+
+
 def test_csv_and_json(result) -> None:
     rows = list(csv.DictReader(io.StringIO(result.conversations_csv())))
     messages = list(csv.DictReader(io.StringIO(result.messages_csv())))
@@ -158,6 +203,13 @@ def test_csv_and_json(result) -> None:
     assert payload["summary"]["failed"] == 1
     assert payload["by_role"][1]["role"] == "user"
     assert payload["conversation_tokens"]["max"] == 44
+    turns = [t["turn"] for t in payload["by_turn"]]
+    assert turns == ["system", "user 1", "assistant 1"]
+    assert [m["turn"] for m in messages if m["conversation_id"] == "b"] == [
+        "user 1",
+        "assistant 1",
+        "",
+    ]
 
 
 def test_terminal_view(result) -> None:
@@ -174,6 +226,7 @@ def test_terminal_view(result) -> None:
     assert "2 of 2" in output  # user is the largest message in both
     assert "✗ Error: c: ValueError: too long" in output
     assert "median 42" in output
+    assert "By turn" in output and "user 1" in output
 
 
 def test_html_payload(result) -> None:
