@@ -798,3 +798,108 @@ def _kinds_text(by_kind: dict[str, int]) -> str:
     return ", ".join(
         f"{kind} {by_kind[kind]:,}" for kind in TOKEN_KINDS if by_kind.get(kind)
     )
+
+
+# Turn-by-turn growth -----------------------------------------------------
+
+TURN_BAR_WIDTH = 24
+
+
+def render_turns(growth: Any, *, bar_width: int = TURN_BAR_WIDTH) -> RenderableType:
+    """Overview of a ``TurnGrowth``: one row per step."""
+    final = growth.final
+    parts: list[RenderableType] = [
+        Rule(Text(growth.model_id, style="bold"), align="left"),
+    ]
+    summary = Table.grid(padding=(0, 3))
+    summary.add_column(style="dim")
+    summary.add_column()
+    summary.add_row("Steps", f"{len(growth.steps):,}")
+    if final is not None:
+        summary.add_row("Final context", f"{final.total_tokens:,} tokens")
+        summary.add_row(
+            "Final KV cache (est.)",
+            f"{format_bytes(final.kv_cache_bytes)} ({growth.kv_cache_dtype})",
+        )
+    if growth.max_position_embeddings:
+        summary.add_row("Context limit", f"{growth.max_position_embeddings:,} tokens")
+    without = growth.prefilled_without_cache
+    saved = 1 - growth.prefilled_tokens / without if without else 0.0
+    summary.add_row(
+        "Prefilled, cache kept",
+        f"{growth.prefilled_tokens:,} tokens "
+        f"(from scratch every turn: {without:,}; {saved:.0%} fewer)",
+    )
+    summary.add_row("Generated", f"{growth.generated_tokens:,} tokens")
+    broken = growth.broken_steps()
+    summary.add_row(
+        "Cache prefix kept",
+        "every step"
+        if not broken
+        else f"not at {len(broken)} step(s); "
+        f"{growth.discarded_tokens:,} cached tokens dropped",
+    )
+    parts += [summary, Text()]
+
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Msg", justify="right")
+    table.add_column("Role")
+    table.add_column("Context", justify="right")
+    table.add_column("Growth")
+    table.add_column("Added", justify="right")
+    table.add_column("Reused", justify="right")
+    table.add_column("New", justify="right")
+    table.add_column("Added by kind", overflow="fold")
+    table.add_column("KV cache", justify="right")
+    table.add_column("Notes", overflow="fold")
+
+    largest = max((s.total_tokens or 0 for s in growth.analysed()), default=0)
+    for step in growth.steps:
+        if step.error:
+            table.add_row(
+                str(step.message_index), step.role, *[""] * 7, f"✗ {step.error}"
+            )
+            continue
+        notes = []
+        if not step.prefix_kept:
+            notes.append(f"⚠ cache valid only before {step.divergence_note}")
+        if step.over_context:
+            notes.append("⚠ over the context limit")
+        new = f"{step.new_tokens:,} " + ("gen" if step.generated else "prefill")
+        table.add_row(
+            str(step.message_index),
+            step.role,
+            f"{step.total_tokens:,}",
+            _kind_bar(step.by_kind, step.total_tokens, largest, bar_width),
+            f"+{step.added_tokens:,}",
+            f"{step.reused_tokens:,}",
+            new,
+            _kinds_text({k: v for k, v in step.added_by_kind.items() if v > 0}),
+            format_bytes(step.kv_cache_bytes),
+            "; ".join(notes),
+        )
+    parts += [
+        Text("Steps", style="bold"),
+        table,
+        Text(
+            "One step per message. A user or system message is prefilled: "
+            "Reused is its common token prefix with the cache, New is "
+            "prefilled. An assistant message is generated: its text and "
+            "end-of-turn tokens are appended to the cache.",
+            style="dim",
+        ),
+    ]
+    warned = [s for s in growth.analysed() if s.warnings]
+    if warned:
+        parts.append(
+            Text(
+                f"⚠ Warning: {len(warned)} step(s) have warnings; see the JSON output."
+            )
+        )
+    return Group(*parts)
+
+
+def print_turns(growth: Any, *, console: Console | None = None, **options: Any) -> None:
+    """Print a ``TurnGrowth``; options go to ``render_turns``."""
+    console = console or Console()
+    console.print(render_turns(growth, **options))

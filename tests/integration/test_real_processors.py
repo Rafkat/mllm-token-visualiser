@@ -164,3 +164,21 @@ def test_gemma4_conversation_set_statistics() -> None:
         "user": 4,
         "assistant": 1,
     }
+
+
+@pytest.mark.parametrize(
+    ("model_id", "breaks", "dropped"),
+    [("google/gemma-4-e4b-it", [], 0), ("google/gemma-4-12B-it", [3, 5], 35)],
+)
+def test_gemma4_turns_cache_reuse(model_id, breaks, dropped) -> None:
+    from mllm_tokens.cli import load_messages
+    from mllm_tokens.turns import analyze_turns
+
+    analyzer = Analyzer.from_pretrained(model_id)
+    growth = analyze_turns(analyzer, load_messages(ASSETS / "conversation.json"))
+
+    assert [s.message_index for s in growth.broken_steps()] == breaks
+    assert growth.discarded_tokens == dropped
+    assert growth.generated_tokens == 27
+    # Without breaks, the final cache is the final prompt.
+    assert growth.final.total_tokens == (3_186 if not breaks else 3_190)

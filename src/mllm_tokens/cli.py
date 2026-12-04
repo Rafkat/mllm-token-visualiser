@@ -1,5 +1,5 @@
 """Command-line interface: ``mllm-tokens analyze``, ``compare``, ``conversations``,
-and ``sweep``.
+``turns``, and ``sweep``.
 
 Content is given as positional arguments in conversation order. Each argument
 is ``image:PATH``, ``video:PATH``, ``audio:PATH``, ``text:TEXT``, a path to an
@@ -58,6 +58,13 @@ class ConversationsFormat(StrEnum):
     json = "json"
     csv = "csv"
     messages_csv = "messages-csv"
+    html = "html"
+
+
+class TurnsFormat(StrEnum):
+    table = "table"
+    json = "json"
+    csv = "csv"
     html = "html"
 
 
@@ -314,6 +321,79 @@ def conversations(
         _emit(renderers[fmt](), output)
 
     if not report.analysed():
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def turns(
+    model: Annotated[str, typer.Argument(help="Hugging Face model ID or path.")],
+    content: ContentArg = None,
+    system: SystemOpt = None,
+    messages_file: MessagesOpt = None,
+    output_format: Annotated[
+        TurnsFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    trust_remote_code: RemoteCodeOpt = False,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Show how the context and KV cache grow message by message.
+
+    Each step processes the conversation up to one message and compares its
+    tokens with the previous step: how many a server can keep in the cache,
+    and how many it prefills or generates.
+    """
+    from mllm_tokens.analyzer import Analyzer
+    from mllm_tokens.turns import analyze_turns, step_indices
+
+    messages = build_messages(content, system, messages_file)
+    analyzer = Analyzer.from_pretrained(model, trust_remote_code=trust_remote_code)
+    count = len(step_indices(messages))
+    done = 0
+
+    def progress(step) -> None:
+        nonlocal done
+        done += 1
+        status = "error" if step.error else f"{step.total_tokens:,} tokens"
+        typer.echo(
+            f"[{done}/{count}] message {step.message_index} ({step.role}): {status}",
+            err=True,
+        )
+
+    growth = analyze_turns(
+        analyzer, messages, kv_cache_dtype=kv_dtype, on_step=progress
+    )
+    growth = replace(growth, model_id=model)
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {
+        ".json": TurnsFormat.json,
+        ".csv": TurnsFormat.csv,
+        ".html": TurnsFormat.html,
+        ".htm": TurnsFormat.html,
+    }.get(suffix, TurnsFormat.table)
+    if fmt is TurnsFormat.table:
+        console = _file_console(output) if output else Console()
+        try:
+            growth.show(console=console)
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    else:
+        renderers = {
+            TurnsFormat.json: growth.to_json,
+            TurnsFormat.csv: growth.to_csv,
+            TurnsFormat.html: growth.to_html,
+        }
+        _emit(renderers[fmt](), output)
+
+    if not growth.analysed():
         raise typer.Exit(code=1)
 
 
