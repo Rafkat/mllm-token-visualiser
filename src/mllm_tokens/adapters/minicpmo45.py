@@ -21,9 +21,12 @@ MAX_NUM_FRAMES = 64
 
 class MiniCPMo45Adapter(ModelAdapter):
     ASSUMPTIONS = (
-        "Images are processed with max_slice_nums=1 (a single slice per "
-        "image); the model's default slicing of high-resolution images can "
-        "produce more tokens.",
+        "Images in a chat without video use the processor's default "
+        "max_slice_nums (9 in MiniCPM-o 4.5's preprocessor_config.json), as "
+        "model.chat() does when it is not given one (the model card's image "
+        "chat examples): a large image is encoded as the source image plus a "
+        "grid of slices, 64 tokens each. With video present, every image and "
+        "frame uses max_slice_nums=1, as in the model card's video example.",
         f"Videos are sampled like minicpmo-utils 1.0.6: {VIDEO_SAMPLE_FPS:g} frame "
         f"per second (ceil(duration) frames), or {MAX_NUM_FRAMES} uniformly "
         f"spaced frames for videos longer than {MAX_NUM_FRAMES} s. Each frame is "
@@ -45,15 +48,26 @@ class MiniCPMo45Adapter(ModelAdapter):
             self._to_minicpm_messages(normalized_messages, add_generation_prompt)
         )
 
-        # The model card's video chat passes use_image_id=False; image-only
-        # chats keep the processor default (True).
+        # The model card's video chat passes use_image_id=False and
+        # max_slice_nums=1; image-only chats keep the processor defaults
+        # (use_image_id True, max_slice_nums from the image processor).
         image_id_kwargs = {"use_image_id": False} if frame_times else {}
+        max_slice_nums = 1 if frame_times else self._default_max_slice_nums()
         inputs = self.processor(
             **minicpm_messages,
-            max_slice_nums=1,
+            max_slice_nums=max_slice_nums,
             return_tensors="pt",
             **image_id_kwargs,
         )
+        # The processor returns one bound per <image> and per <slice>, in
+        # order: repeat each image's source once per encoded piece.
+        visual_sources = [
+            source
+            for source, image in zip(
+                visual_sources, minicpm_messages["images"] or [], strict=True
+            )
+            for _ in range(self._image_pieces(image, max_slice_nums))
+        ]
 
         segments = self._sort_segments(
             self._build_text_segments(messages),
@@ -82,7 +96,9 @@ class MiniCPMo45Adapter(ModelAdapter):
             kv_cache_dtype=kv_cache_dtype,
             messages=messages,
             media_masks=self._bound_masks(input_ids, bounded),
-            media_properties=self._bound_properties(visual_sources, frame_times),
+            media_properties=self._bound_properties(
+                visual_sources, frame_times, max_slice_nums
+            ),
             add_generation_prompt=add_generation_prompt,
         )
 
@@ -168,6 +184,18 @@ class MiniCPMo45Adapter(ModelAdapter):
 
         return processor_kwargs, visual_sources, audio_sources, frame_times
 
+    def _default_max_slice_nums(self) -> int:
+        image_processor = getattr(self.processor, "image_processor", None)
+        return int(getattr(image_processor, "max_slice_nums", 9))
+
+    def _image_pieces(self, image: Any, max_slice_nums: int) -> int:
+        """Encoded pieces of one image: the source image and its slices."""
+        image_processor = getattr(self.processor, "image_processor", None)
+        if image_processor is None or not getattr(image_processor, "slice_mode", True):
+            return 1
+        grid = image_processor.get_sliced_grid(image.size, max_slice_nums)
+        return 1 + (grid[0] * grid[1] if grid else 0)
+
     @staticmethod
     def _bound_masks(
         input_ids: Any, bounded: list[tuple[MediaSource, Any]]
@@ -187,7 +215,10 @@ class MiniCPMo45Adapter(ModelAdapter):
     def _bound_properties(
         visual_sources: list[MediaSource],
         frame_times: dict[tuple[int, int], list[float]] | None = None,
+        max_slice_nums: int = 1,
     ) -> dict[tuple[int, int], dict[str, Any]]:
+        """``slices`` counts an image's encoded pieces: the source image and,
+        when it is sliced, each slice."""
         counts: dict[MediaSource, int] = {}
         for source in visual_sources:
             counts[source] = counts.get(source, 0) + 1
@@ -196,7 +227,7 @@ class MiniCPMo45Adapter(ModelAdapter):
         for source, count in counts.items():
             key = (source.message_index, source.content_index)
             if source.modality == "image":
-                properties[key] = {"slices": count, "max_slice_nums": 1}
+                properties[key] = {"slices": count, "max_slice_nums": max_slice_nums}
                 continue
 
             item: dict[str, Any] = {"frames_sampled": count}
