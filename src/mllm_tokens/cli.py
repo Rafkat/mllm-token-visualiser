@@ -74,6 +74,11 @@ class WindowArg(StrEnum):
     context = "context"
 
 
+class FitFormat(StrEnum):
+    table = "table"
+    json = "json"
+
+
 class SweepModalityArg(StrEnum):
     image = "image"
     video = "video"
@@ -678,6 +683,120 @@ def sweep(
         _emit(renderers[fmt](), output)
 
     if all(point.error for point in result.points):
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def fit(
+    modality: Annotated[
+        SweepModalityArg,
+        typer.Argument(help="What to fit: image (count), video, or audio (seconds)."),
+    ],
+    models: Annotated[
+        list[str],
+        typer.Option("--model", "-m", help="Model to analyse; repeat for each model."),
+    ],
+    memory: Annotated[
+        str | None,
+        typer.Option("--memory", help="KV-cache budget, e.g. 8GiB or 500MB."),
+    ] = None,
+    context: Annotated[
+        int | None,
+        typer.Option("--context", min=1, help="Context length instead of the model's."),
+    ] = None,
+    reserve: Annotated[
+        int,
+        typer.Option("--reserve", min=0, help="Tokens kept free for the answer."),
+    ] = 0,
+    size: Annotated[
+        str, typer.Option("--size", help="Image size, WIDTHxHEIGHT.")
+    ] = "1280x720",
+    video_size: Annotated[
+        str, typer.Option("--video-size", help="Video frame size, WIDTHxHEIGHT.")
+    ] = "1280x720",
+    fps: Annotated[
+        int, typer.Option("--fps", min=1, help="Frame rate of the synthetic video.")
+    ] = 4,
+    max_amount: Annotated[
+        int | None,
+        typer.Option(
+            "--max",
+            min=1,
+            help="Search limit: images, or seconds (default 1024 images, 3600 s).",
+        ),
+    ] = None,
+    prompt: Annotated[
+        str, typer.Option("--prompt", help="Text sent after the media.")
+    ] = "Describe this.",
+    output_format: Annotated[
+        FitFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    trust_remote_code: RemoteCodeOpt = False,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Find the most images, or seconds of video or audio, that fit.
+
+    The budget is the model's context length (or --context), or the tokens
+    whose KV cache fits in --memory, whichever is smaller, minus --reserve.
+    Every count is an exact analysis of a synthetic input; no media files
+    are needed.
+    """
+    from mllm_tokens.fit import fit as run_fit
+    from mllm_tokens.fit import parse_bytes
+    from mllm_tokens.sweep import parse_size
+
+    try:
+        image_size = parse_size(size)
+        frame_size = parse_size(video_size)
+        memory_bytes = parse_bytes(memory) if memory else None
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+
+    unit = "images" if modality.value == "image" else "s"
+
+    def progress(model_id, probe) -> None:
+        state = "fits" if probe.fits else "too long"
+        typer.echo(
+            f"{model_id}, {probe.amount:,} {unit}: {probe.total_tokens:,} tokens, "
+            f"{state}",
+            err=True,
+        )
+
+    report = run_fit(
+        models,
+        modality.value,
+        context=context,
+        memory_bytes=memory_bytes,
+        reserve=reserve,
+        size=image_size,
+        video_size=frame_size,
+        fps=fps,
+        max_amount=max_amount,
+        prompt=prompt,
+        kv_cache_dtype=kv_dtype,
+        trust_remote_code=trust_remote_code,
+        on_probe=progress,
+    )
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {".json": FitFormat.json}.get(suffix, FitFormat.table)
+    if fmt is FitFormat.table:
+        console = _file_console(output) if output else Console()
+        try:
+            report.show(console=console)
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    else:
+        _emit(report.to_json(), output)
+    if all(result.error for result in report.results):
         raise typer.Exit(code=1)
 
 

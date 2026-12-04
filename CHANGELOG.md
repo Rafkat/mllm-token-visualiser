@@ -31,6 +31,11 @@ behaviour).
   prefilled, and the prefix common to all. Media positions are keyed by file
   content, so different images never match. `--block-size` rounds reuse to
   whole cache blocks. In Python: `ConversationSetReport.prefix_sharing`.
+- `mllm-tokens fit image|video|audio -m MODEL`: the most images of one size,
+  or seconds of video or audio, that fit the model's context or a KV-cache
+  memory budget (`--memory 8GiB`), with `--reserve` tokens for the answer.
+  Each count is an exact analysis of a synthetic input. In Python:
+  `mllm_tokens.fit.fit()`.
 
 ### Fixed
 

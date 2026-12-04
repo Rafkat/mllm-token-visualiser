@@ -357,6 +357,20 @@ Video tokens with defaults (1280×720 at 24 fps; frames sampled in parentheses; 
 
 Qwen3-VL samples more frames for longer videos but stops growing at about 12,000 tokens, while Qwen3-Omni grows linearly. Gemma 4 always samples 32 frames, and MiniCPM-o caps at 64. For audio, Gemma 4 E4B stops at 750 tokens (30 s), while the 12B processor keeps adding 25 tokens per second.
 
+## What fits (context and memory budgets)
+
+`mllm-tokens fit` works backwards from `sweep`: it finds the most images of one size in one prompt, or the most seconds of video or audio, that fit a budget.
+
+```bash
+mllm-tokens fit image -m Qwen/Qwen3-Omni-30B-A3B-Instruct --reserve 1024     # images of 1280×720 within the context
+mllm-tokens fit video -m google/gemma-4-e4b-it -m Qwen/Qwen3-VL-8B-Instruct --memory 1GiB
+mllm-tokens fit audio -m openbmb/MiniCPM-o-4_5 --trust-remote-code --memory 1GiB -f json
+```
+
+The budget is the smallest of the model's context length (or `--context`) and the tokens whose KV cache fits in `--memory` (for example `8GiB` or `500MB`), minus `--reserve` tokens kept free for the answer. Every count is an exact analysis of a synthetic input (`--size`, `--video-size`, and `--fps` set its shape; the synthetic video is 4 fps by default, above the sampling rate of the supported models). Images grow linearly, so a guess from one and two images is checked at the guess and one more; durations double from 1 s and are then bisected to the second. Inputs too short for a processor are skipped (Gemma 4 needs at least 32 video frames). A `+` means the search limit (`--max`: 1,024 images or 3,600 s) still fits, which happens when a model caps what it samples: with a 1 GiB budget, Gemma 4 E4B fits any video length (32 frames, 2,411 tokens) and MiniCPM-o any length too (64 frames), while Qwen3-VL fits 8 s of 1280×720 video. In Python: `mllm_tokens.fit.fit(["Qwen/Qwen3-VL-8B-Instruct"], "video", memory_bytes=2**30)`.
+
+The search assumes the prompt does not shrink as the input grows.
+
 ## Conversation sets
 
 `mllm-tokens conversations` analyses many conversations with one model and reports statistics across them and per message inside each one: which conversations and which messages take the most tokens, the distribution of tokens per conversation and per message, totals by role, and the average message at each position.

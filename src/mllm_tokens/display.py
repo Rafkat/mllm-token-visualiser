@@ -1081,3 +1081,89 @@ def print_stream(
     """Print a ``StreamTimeline``; options go to ``render_stream``."""
     console = console or Console()
     console.print(render_stream(timeline, **options))
+
+
+def render_fit(report: Any) -> RenderableType:
+    """Table of a ``FitReport``: the largest input per model."""
+    unit = {"image": "images", "video": "s", "audio": "s"}[report.modality]
+    settings = report.settings
+    if report.modality == "image":
+        width, height = settings["size"]
+        what = f"images of {width}×{height} in one prompt"
+    elif report.modality == "video":
+        width, height = settings["video_size"]
+        what = f"seconds of {width}×{height} video ({settings['fps']} fps source)"
+    else:
+        what = "seconds of audio"
+
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Model", overflow="fold")
+    table.add_column("Budget", justify="right")
+    table.add_column("Fits", justify="right")
+    table.add_column("Tokens", justify="right")
+    table.add_column("KV cache", justify="right")
+    table.add_column("Next", overflow="fold")
+    notes: list[Text] = []
+    for result in report.results:
+        if result.error:
+            table.add_row(result.model_id, "—", "error", "", "", "")
+            notes.append(Text(f"✗ Error: {result.model_id}: {result.error}"))
+            continue
+        binding = min(result.budget, key=result.budget.__getitem__)
+        budget = f"{result.budget_tokens:,} ({binding}"
+        if result.reserve_tokens:
+            budget += f" − {result.reserve_tokens:,}"
+        budget += ")"
+        at_max = result.at_max
+        fits = f"{result.max_amount:,} {unit}" + ("+" if result.limited else "")
+        if result.over is not None:
+            over = result.over
+            following = f"{over.amount:,} {unit}: {over.total_tokens:,} tokens"
+        elif result.limited:
+            following = f"search limit ({result.search_limit:,} {unit}) reached"
+        else:
+            following = ""
+        table.add_row(
+            result.model_id,
+            budget,
+            fits,
+            f"{at_max.total_tokens:,}" if at_max else "—",
+            format_bytes(at_max.kv_cache_bytes) if at_max else "—",
+            following,
+        )
+        if result.shorter_error:
+            notes.append(
+                Text(
+                    f"ⓘ {result.model_id}: shortest input analysed is "
+                    f"{result.min_amount:,} {unit}; shorter ones fail: "
+                    f"{result.shorter_error}",
+                    style="dim",
+                )
+            )
+        if result.max_amount == 0 and result.probes:
+            first = result.probes[0]
+            notes.append(
+                Text(
+                    f"⚠ {result.model_id}: one already needs "
+                    f"{first.total_tokens:,} tokens."
+                )
+            )
+
+    return Group(
+        Rule(Text(f"What fits: {what}", style="bold"), align="left"),
+        table,
+        *notes,
+        Text(
+            "Budget: the smallest of the model's context, --context, and the "
+            "tokens whose KV cache fits in --memory (named in brackets), minus "
+            "--reserve; the JSON output has each limit. Tokens and "
+            "KV cache are for the whole prompt at the largest input that fits; "
+            "'+' means the search limit (--max) still fits. Each count is an "
+            "exact analysis of a synthetic input.",
+            style="dim",
+        ),
+    )
+
+
+def print_fit(report: Any, *, console: Console | None = None) -> None:
+    (console or Console()).print(render_fit(report))
