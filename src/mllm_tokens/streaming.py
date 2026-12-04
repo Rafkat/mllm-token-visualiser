@@ -194,6 +194,12 @@ class StreamTimeline:
 
         print_stream(self, **options)
 
+    def _repr_html_(self) -> str:
+        """The HTML page, for notebooks (see ``mllm_tokens.notebook``)."""
+        from mllm_tokens.notebook import iframe
+
+        return iframe(self.to_html())
+
     def to_html(self, *, title: str | None = None) -> str:
         import html as html_module
 

@@ -41,6 +41,9 @@ behaviour).
   HTML heatmap. A turn starts at each user message (`system`, `user 1`,
   `assistant 1`, ...), so conversations with and without a system prompt
   line up.
+- Notebook display: `TokenReport`, `ConversationSetReport`, `TurnGrowth`,
+  `StreamTimeline`, and `SweepResult` show their HTML page inline in Jupyter
+  (`_repr_html_`, in an `iframe`).
 
 ### Fixed
 
