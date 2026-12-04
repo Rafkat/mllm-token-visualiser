@@ -29,6 +29,8 @@ VIDEO = Video(ASSETS / "video_sample.mp4")
 
 CASES = [
     ("Qwen/Qwen3-VL-8B-Instruct", False, [IMAGE, VIDEO]),
+    ("Qwen/Qwen3.5-9B", False, [IMAGE, VIDEO]),
+    ("Qwen/Qwen3.8-27B", False, [IMAGE, VIDEO]),
     ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False, [IMAGE, AUDIO, VIDEO]),
     ("google/gemma-4-e4b-it", False, [IMAGE, AUDIO, VIDEO]),
     ("google/gemma-4-12B-it", False, [IMAGE, AUDIO, VIDEO]),
@@ -151,6 +153,37 @@ def test_minicpmo45_slices_large_images_like_model_chat(tmp_path) -> None:
         (1920, 1080): (576, 9),
     }
     assert with_video.image_tokens == 64  # max_slice_nums=1 with video
+
+
+def test_qwen3_5_counts_like_its_processor() -> None:
+    analyzer = Analyzer.from_pretrained("Qwen/Qwen3.5-9B")
+    report = analyzer.analyze([Message.user(IMAGE, VIDEO, Text("Describe both."))])
+    config = analyzer._adapter.config
+
+    inputs = analyzer._adapter.processor.apply_chat_template(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "path": str(IMAGE.path)},
+                    {"type": "video", "path": str(VIDEO.path)},
+                    {"type": "text", "text": "Describe both."},
+                ],
+            }
+        ],
+        tokenize=True,
+        add_generation_prompt=True,
+        return_dict=True,
+        return_tensors="pt",
+    )
+    ids = inputs["input_ids"][0].tolist()
+
+    assert report.total_tokens == len(ids)
+    assert report.image_tokens == ids.count(config.image_token_id) == 192
+    assert report.video_tokens == ids.count(config.video_token_id)
+    # 8 of 32 layers are full attention: 2 x 8 x 4 KV heads x 256 x 2 bytes.
+    assert report.kv_cache_bytes_per_token == 32_768
+    assert report.warnings == ()
 
 
 def test_minicpmo45_samples_video_like_minicpmo_utils() -> None:

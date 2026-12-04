@@ -5,6 +5,7 @@ from mllm_tokens.adapters.base import ModelAdapter
 from mllm_tokens.adapters.gemma4 import Gemma4Adapter, Gemma4UnifiedAdapter
 from mllm_tokens.adapters.minicpmo45 import MiniCPMo45Adapter
 from mllm_tokens.adapters.nemotron import NemotronAdapter
+from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter
 from mllm_tokens.adapters.qwen3omni import Qwen3OmniAdapter
 from mllm_tokens.adapters.qwen3vl import Qwen3VLAdapter
 
@@ -15,6 +16,8 @@ AdapterFactory = Callable[..., ModelAdapter]
 MODEL_TYPE_ADAPTERS: dict[str, type[ModelAdapter]] = {
     "qwen3_vl": Qwen3VLAdapter,
     "qwen3_vl_moe": Qwen3VLAdapter,
+    "qwen3_5": Qwen3_5Adapter,  # Qwen3.5, 3.6, 3.8
+    "qwen3_5_moe": Qwen3_5Adapter,
     "qwen3_omni_moe": Qwen3OmniAdapter,
     "gemma4": Gemma4Adapter,
     "gemma4_unified": Gemma4UnifiedAdapter,
@@ -34,6 +37,8 @@ def get_adapter_class(model_id: str) -> type[ModelAdapter]:
 
     if "qwen3-vl" in normalized:
         return Qwen3VLAdapter
+    elif any(f"qwen3.{minor}-" in normalized for minor in (5, 6, 8)):
+        return Qwen3_5Adapter
     elif "qwen3-omni" in normalized:
         return Qwen3OmniAdapter
     elif "minicpm-o-4_5" in normalized:

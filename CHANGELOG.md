@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
+## [Unreleased]
+
+### Added
+
+- Qwen3.5, Qwen3.6, and Qwen3.8 (`model_type` `qwen3_5` and `qwen3_5_moe`).
+  They use Qwen3-VL's processor; the KV-cache estimate counts only the
+  full-attention layers of their hybrid decoders (one in four), as a
+  Transformers cache holds them.
+
 ## [0.10.0] - 2026-12-04
 
 ### Added
