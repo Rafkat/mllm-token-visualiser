@@ -19,12 +19,13 @@ import json
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 from mllm_tokens.inputs import Audio, Content, Image, Message, Text, Video
+from mllm_tokens.prefix import MediaKeys, cache_keys, common_prefix, shared_prefixes
 from mllm_tokens.report import TOKEN_KINDS, MessageTokens, TokenReport
 
 CONTENT_TYPES: dict[str, type] = {
@@ -96,6 +97,7 @@ class ConversationStats:
     share: float = 0.0
     warnings: tuple[str, ...] = ()
     error: str | None = None
+    shared_prefix_tokens: int | None = None
 
     @property
     def message_count(self) -> int:
@@ -150,11 +152,40 @@ class LargestMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class PrefixSharing:
+    """What a server with prefix caching reuses across the conversations.
+
+    Each conversation's prompt, processed in order, reuses its longest
+    common prefix with any earlier prompt (``shared_tokens`` in total);
+    the rest is prefilled (``prefilled_tokens``). Media positions are keyed
+    by file content, so two different images never match. ``common_tokens``
+    is the prefix every compared prompt starts with (a shared system prompt,
+    for example). ``unavailable`` counts conversations without token IDs.
+    """
+
+    compared: int
+    total_tokens: int
+    shared_tokens: int
+    common_tokens: int
+    block_size: int = 1
+    unavailable: int = 0
+
+    @property
+    def prefilled_tokens(self) -> int:
+        return self.total_tokens - self.shared_tokens
+
+    @property
+    def share(self) -> float:
+        return self.shared_tokens / self.total_tokens if self.total_tokens else 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class ConversationSetReport:
     model_id: str
     conversations: tuple[ConversationStats, ...]
     kv_cache_dtype: str = "bfloat16"
     add_generation_prompt: bool = True
+    prefix_sharing: PrefixSharing | None = None
 
     def analysed(self) -> list[ConversationStats]:
         return [c for c in self.conversations if c.error is None]
@@ -293,6 +324,7 @@ class ConversationSetReport:
             "by_role": [asdict(entry) for entry in self.by_role()],
             "by_position": [asdict(entry) for entry in self.by_position()],
             "largest_messages": [asdict(entry) for entry in self.largest_messages()],
+            "prefix_sharing": _sharing_dict(self.prefix_sharing),
             "conversations": [asdict(c) for c in self.conversations],
         }
 
@@ -312,6 +344,7 @@ class ConversationSetReport:
             "largest_message_role",
             "largest_message_tokens",
             "largest_message_share",
+            "shared_prefix_tokens",
             "warnings",
             "error",
             "source",
@@ -331,6 +364,7 @@ class ConversationSetReport:
                     "largest_message_role": top.role if top else None,
                     "largest_message_tokens": top.tokens if top else None,
                     "largest_message_share": round(top.share, 6) if top else None,
+                    "shared_prefix_tokens": c.shared_prefix_tokens,
                     "warnings": len(c.warnings),
                     "error": c.error,
                     "source": c.source,
@@ -415,6 +449,7 @@ def analyze_conversations(
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
     on_conversation: Callable[[ConversationStats], None] | None = None,
+    block_size: int = 1,
 ) -> ConversationSetReport:
     """Analyse each conversation with one model.
 
@@ -422,7 +457,8 @@ def analyze_conversations(
     ``Conversation``, a mapping of ID to messages, or a list of message lists
     (named ``1``, ``2``, ...). A conversation that cannot be analysed gets an
     error entry and the others are still analysed. ``on_conversation`` is
-    called after each one.
+    called after each one. ``block_size`` rounds the prefix-cache reuse down
+    to whole blocks (see ``PrefixSharing``).
     """
     if isinstance(model, str):
         from mllm_tokens.analyzer import Analyzer
@@ -455,13 +491,59 @@ def analyze_conversations(
             on_conversation(_stats(conversation, result, 1))
 
     grand_total = sum(r.total_tokens for _, r in analysed if isinstance(r, TokenReport))
-    stats = tuple(_stats(c, r, grand_total) for c, r in analysed)
+    keys = _prefix_keys(analysed)
+    shared = shared_prefixes(keys, block_size=block_size)
+    stats = tuple(
+        replace(_stats(c, r, grand_total), shared_prefix_tokens=reused)
+        for (c, r), reused in zip(analysed, shared, strict=True)
+    )
+    compared = [k for k in keys if k is not None]
+    sharing = None
+    if compared:
+        sharing = PrefixSharing(
+            compared=len(compared),
+            total_tokens=sum(len(k) for k in compared),
+            shared_tokens=sum(n for n in shared if n is not None),
+            common_tokens=common_prefix(compared) if len(compared) > 1 else 0,
+            block_size=block_size,
+            unavailable=sum(
+                1
+                for (_, r), k in zip(analysed, keys, strict=True)
+                if isinstance(r, TokenReport) and k is None
+            ),
+        )
     return ConversationSetReport(
         model_id=model_id or "?",
         conversations=stats,
         kv_cache_dtype=kv_cache_dtype,
         add_generation_prompt=add_generation_prompt,
+        prefix_sharing=sharing,
     )
+
+
+def _prefix_keys(
+    analysed: Sequence[tuple[Conversation, TokenReport | str]],
+) -> list[tuple[int, ...] | None]:
+    media = MediaKeys()
+    keys: list[tuple[int, ...] | None] = []
+    for conversation, result in analysed:
+        if not isinstance(result, TokenReport):
+            keys.append(None)
+            continue
+        try:
+            keys.append(cache_keys(result, conversation.messages, media))
+        except (OSError, IndexError, AttributeError):
+            keys.append(None)  # media not readable or spans not mapped
+    return keys
+
+
+def _sharing_dict(sharing: PrefixSharing | None) -> dict[str, Any] | None:
+    if sharing is None:
+        return None
+    return asdict(sharing) | {
+        "prefilled_tokens": sharing.prefilled_tokens,
+        "share": round(sharing.share, 6),
+    }
 
 
 def _stats(

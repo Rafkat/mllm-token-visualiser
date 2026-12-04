@@ -266,6 +266,14 @@ def conversations(
             help="Table format: show the N largest conversations (0 for all).",
         ),
     ] = 20,
+    block_size: Annotated[
+        int,
+        typer.Option(
+            "--block-size",
+            min=1,
+            help="Prefix cache: reuse whole blocks of N tokens (vLLM: 16).",
+        ),
+    ] = 1,
     trust_remote_code: RemoteCodeOpt = False,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
@@ -273,7 +281,9 @@ def conversations(
     """Statistics across many conversations and per message inside each one.
 
     Each conversation is analysed separately with one model. A conversation
-    that fails is reported as an error; the others are still analysed.
+    that fails is reported as an error; the others are still analysed. The
+    prefix-cache rows show how much of each prompt a server with prefix
+    caching reuses from earlier conversations.
     """
     from mllm_tokens.analyzer import Analyzer
     from mllm_tokens.conversations import analyze_conversations, load_conversations
@@ -299,6 +309,7 @@ def conversations(
         add_generation_prompt=generation_prompt,
         kv_cache_dtype=kv_dtype,
         on_conversation=progress,
+        block_size=block_size,
     )
     report = replace(report, model_id=model)
 

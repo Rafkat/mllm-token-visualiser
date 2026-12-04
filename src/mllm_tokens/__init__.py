@@ -4,6 +4,7 @@ from mllm_tokens.conversations import (
     ConversationSetReport,
     ConversationStats,
     Distribution,
+    PrefixSharing,
     analyze_conversations,
     load_conversations,
 )
@@ -27,6 +28,7 @@ __all__ = [
     "ConversationStats",
     "Distribution",
     "Message",
+    "PrefixSharing",
     "Text",
     "Video",
     "Image",
