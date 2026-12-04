@@ -9,6 +9,7 @@ from mllm_tokens.adapters.nemotron import NemotronAdapter
 from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter, Qwen4Adapter
 from mllm_tokens.adapters.qwen3omni import Qwen3OmniAdapter
 from mllm_tokens.adapters.qwen3vl import Qwen3VLAdapter
+from mllm_tokens.adapters.wemm import WeMMVideoAdapter
 
 AdapterFactory = Callable[..., ModelAdapter]
 
@@ -29,6 +30,12 @@ MODEL_TYPE_ADAPTERS: dict[str, type[ModelAdapter]] = {
     "lfm3_omni": Lfm3OmniAdapter,
 }
 
+# Checkpoints that reuse another family's ``model_type`` but add their own
+# encoders and processor; ``config.architectures`` tells them apart.
+ARCHITECTURE_ADAPTERS: dict[str, type[ModelAdapter]] = {
+    "WeMMVideoForConditionalGeneration": WeMMVideoAdapter,  # model_type qwen3_5
+}
+
 # ``minicpmo`` is shared by several MiniCPM-o generations. Only the version
 # the adapter handles is matched; ``config.version`` tells them apart.
 VERSIONED_MODEL_TYPE_ADAPTERS: dict[tuple[str, str], type[ModelAdapter]] = {
@@ -42,6 +49,8 @@ def get_adapter_class(model_id: str) -> type[ModelAdapter]:
 
     if "qwen3-vl" in normalized:
         return Qwen3VLAdapter
+    elif "wemm-video" in normalized:
+        return WeMMVideoAdapter
     elif "qwen4-" in normalized or "qwen3.8-flash-next" in normalized:
         return Qwen4Adapter
     elif any(f"qwen3.{minor}-" in normalized for minor in (5, 6, 8)):
@@ -68,6 +77,10 @@ def get_adapter_class_from_config(config: Any) -> type[ModelAdapter] | None:
 
     if not isinstance(model_type, str):
         return None
+
+    for architecture in getattr(config, "architectures", None) or ():
+        if architecture in ARCHITECTURE_ADAPTERS:
+            return ARCHITECTURE_ADAPTERS[architecture]
 
     if model_type in MODEL_TYPE_ADAPTERS:
         return MODEL_TYPE_ADAPTERS[model_type]

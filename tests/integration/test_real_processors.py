@@ -37,6 +37,7 @@ CASES = [
     ("openbmb/MiniCPM-o-4_5", True, [IMAGE, AUDIO, VIDEO]),
     ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", True, [IMAGE, AUDIO]),
     ("LiquidAI/LFM3-Omni-2B", True, [IMAGE, AUDIO, VIDEO]),
+    ("tencent/WeMM-Video-2B", True, [IMAGE, AUDIO, VIDEO]),
 ]
 
 
@@ -260,6 +261,37 @@ def test_lfm3_omni_counts_like_its_processor() -> None:
     assert report.image_tokens == ids.count(config.image_token_id) == 192
     assert report.video_tokens == ids.count(config.video_token_id) == 11_200
     assert report.audio_tokens == ids.count(config.audio_token_id) == 313
+    assert report.warnings == ()
+
+
+def test_wemm_video_counts_like_its_processor() -> None:
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for WeMM-Video")
+
+    analyzer = Analyzer.from_pretrained("tencent/WeMM-Video-9B", trust_remote_code=True)
+    processor = analyzer._adapter.processor
+    config = analyzer._adapter.config
+    report = analyzer.analyze([Message.user(IMAGE, VIDEO, AUDIO, Text("Describe."))])
+    content = [
+        {"type": "image", "path": str(IMAGE.path)},
+        {"type": "video", "path": str(VIDEO.path)},
+        {"type": "audio", "path": str(AUDIO.path)},
+        {"type": "text", "text": "Describe."},
+    ]
+    ids = processor.apply_chat_template(
+        [{"role": "user", "content": content}],
+        tokenize=True,
+        add_generation_prompt=True,
+        return_dict=True,
+        return_tensors="pt",
+    )["input_ids"][0].tolist()
+
+    assert type(analyzer._adapter).__name__ == "WeMMVideoAdapter"
+    assert report.total_tokens == len(ids)
+    assert report.image_tokens == ids.count(config.image_token_id) == 192
+    assert report.video_tokens == ids.count(config.video_token_id) == 11_200
+    # 25 s of audio: 250 tokens plus padding to the encoder's 30 s window.
+    assert report.audio_tokens == ids.count(config.audio_token_id) == 300
     assert report.warnings == ()
 
 
