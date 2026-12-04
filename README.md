@@ -431,6 +431,26 @@ Some chat templates render earlier turns differently from how the model generate
 
 Each step processes the whole conversation again, so long conversations with video take a while. Generated counts follow the assistant text as given; a model that writes reasoning or speech tokens generates more.
 
+## Streaming (MiniCPM-o 4.5 full duplex)
+
+`mllm-tokens stream` simulates the LLM KV cache of MiniCPM-o 4.5's full-duplex live mode (`model.as_duplex()`), second by second:
+
+```bash
+mllm-tokens stream --seconds 600 --speak 20-40          # 10 minutes of camera + microphone
+mllm-tokens stream --seconds 600 --window basic -o stream.html
+mllm-tokens stream --media examples/assets/video_sample.mp4 --window context
+```
+
+Duplex mode processes one unit per second: `<unit>`, the second's frame (`<image>`, 64 query embeddings, `</image>`, plus `<slice>` groups with `--max-slice-nums`), the second's audio embeddings, the tokens the model generates, and `</unit>`. A listening unit generates `<|listen|>`; a speaking unit generates up to `max_new_speak_tokens_per_chunk` (20) tokens. Whether the model speaks depends on its output, so `--speak START-END` marks the seconds in which it speaks at that cap. The counts come from the model's processor (frame slicing, streaming audio chunks: 10 tokens per second) and follow `MiniCPMODuplex` in the model's `modeling_minicpmo.py`, including its sliding windows (`--window`):
+
+- `off`, the model's default: every unit stays in the cache.
+- `basic`: past 8,000 tokens (`--high`), the oldest units are dropped until the cache is at most 6,000 (`--low`). The system prompt is kept.
+- `context`: past 24 units (`--max-units`), the oldest are dropped, and text they generated moves to a "previous" block of at most 500 tokens after the system prompt.
+
+With the model card's settings (1 frame per second, `max_slice_nums=1`, the "Streaming Omni Conversation." system prompt; processor and config files only), a listening second adds 79 tokens (64 image, 10 audio, 4 markers, 1 generated) and a speaking second adds 98. Without a window, the cache reaches the model's 40,960-token context after about 8.5 minutes (second 513 of the first command above, 5.6 GiB of bfloat16 KV cache). With `basic`, it saws between 6,000 and 8,000 tokens (at most 1.11 GiB). `--ref-seconds` adds a reference voice to the system prompt (10 tokens per second), as in the model card's example. Formats are `table`, `json`, `csv`, and `html` (the cache over time with the window's watermarks and the context limit, a unit's composition, and a table view). In Python: `mllm_tokens.streaming.duplex_timeline(analyzer, seconds=600)`.
+
+This models the LLM cache only: the audio encoder's own streaming cache and the TTS model's cache are not included, and speaking units are counted at the cap. Only MiniCPM-o 4.5 is supported: the simulation follows its own duplex code. For chat sessions with any supported model, see Turn-by-turn growth.
+
 ## Interleaved multimodal input
 
 Content order is preserved:
@@ -741,8 +761,8 @@ The printed path should be inside `test_project/.venv/.../site-packages/`.
 - [x] Statistics across many conversations and per message inside each
 - [x] Token growth curves over image size and video or audio duration
 - [x] Report token growth and cache reuse per turn
-- [ ] Report token growth per streaming chunk
-- [ ] Estimate KV-cache growth and retained context during streaming inference
+- [x] Report token growth per streaming chunk (MiniCPM-o 4.5 full duplex)
+- [x] Estimate KV-cache growth and retained context during streaming inference
 - [ ] Separate input-context, generated-text, and generated-audio accounting where the model exposes distinct generation pipelines
 - [x] Add adapter-level unit and integration fixtures
 - [x] Add a CLI built on the library API

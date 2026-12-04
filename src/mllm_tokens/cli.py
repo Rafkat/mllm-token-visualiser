@@ -1,5 +1,5 @@
 """Command-line interface: ``mllm-tokens analyze``, ``compare``, ``conversations``,
-``turns``, and ``sweep``.
+``turns``, ``stream``, and ``sweep``.
 
 Content is given as positional arguments in conversation order. Each argument
 is ``image:PATH``, ``video:PATH``, ``audio:PATH``, ``text:TEXT``, a path to an
@@ -66,6 +66,12 @@ class TurnsFormat(StrEnum):
     json = "json"
     csv = "csv"
     html = "html"
+
+
+class WindowArg(StrEnum):
+    off = "off"
+    basic = "basic"
+    context = "context"
 
 
 class SweepModalityArg(StrEnum):
@@ -395,6 +401,143 @@ def turns(
 
     if not growth.analysed():
         raise typer.Exit(code=1)
+
+
+@app.command()
+def stream(
+    model: Annotated[
+        str, typer.Argument(help="MiniCPM-o 4.5 model ID or path.")
+    ] = "openbmb/MiniCPM-o-4_5",
+    media: Annotated[
+        Path | None,
+        typer.Option(
+            "--media",
+            help="Video (with its audio track, if any) or audio file to stream.",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    seconds: Annotated[
+        float | None,
+        typer.Option("--seconds", min=0, help="Stream length without --media."),
+    ] = None,
+    no_video: Annotated[
+        bool, typer.Option("--no-video", help="Without --media: audio only.")
+    ] = False,
+    no_audio: Annotated[
+        bool, typer.Option("--no-audio", help="Without --media: frames only.")
+    ] = False,
+    frame_size: Annotated[
+        str, typer.Option("--frame-size", help="Without --media: WIDTHxHEIGHT.")
+    ] = "1280x720",
+    max_slice_nums: Annotated[
+        int,
+        typer.Option("--max-slice-nums", min=1, help="HD slicing per frame (1: off)."),
+    ] = 1,
+    system: Annotated[
+        str, typer.Option("--system", help="Duplex system prompt.")
+    ] = "Streaming Omni Conversation.",
+    ref_seconds: Annotated[
+        float | None,
+        typer.Option(
+            "--ref-seconds",
+            min=0,
+            help="Length of a reference voice in the system prompt.",
+        ),
+    ] = None,
+    window: Annotated[
+        WindowArg, typer.Option("--window", help="Sliding window mode.")
+    ] = WindowArg.off,
+    high: Annotated[
+        int, typer.Option("--high", min=1, help="basic: high watermark (tokens).")
+    ] = 8000,
+    low: Annotated[
+        int, typer.Option("--low", min=0, help="basic: low watermark (tokens).")
+    ] = 6000,
+    max_units: Annotated[
+        int, typer.Option("--max-units", min=1, help="context: units kept.")
+    ] = 24,
+    speak: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--speak",
+            help="START-END seconds in which the model speaks; repeat for more.",
+        ),
+    ] = None,
+    output_format: Annotated[
+        TurnsFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    rows: Annotated[
+        int, typer.Option("--rows", min=4, help="Table format: units to list.")
+    ] = 24,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Simulate MiniCPM-o 4.5's full-duplex streaming KV cache, second by second.
+
+    Each second is one unit: its frame(s), its audio, and the tokens the
+    model generates (listening, or speaking in the --speak ranges). Shows
+    the cache over time with the chosen sliding window. Downloads and runs
+    the model's processor code (trust remote code); no weights.
+    """
+    from mllm_tokens.streaming import duplex_timeline, parse_ranges
+    from mllm_tokens.sweep import parse_size
+
+    if media is None and not seconds:
+        raise typer.BadParameter("give --media or --seconds")
+    try:
+        size = parse_size(frame_size)
+        ranges = parse_ranges(speak or [])
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    try:
+        timeline = duplex_timeline(
+            model,
+            seconds=seconds,
+            media=media,
+            video=not no_video,
+            audio=not no_audio,
+            frame_size=size,
+            max_slice_nums=max_slice_nums,
+            system_prompt=system,
+            ref_audio_seconds=ref_seconds,
+            window=window.value,
+            high_tokens=high,
+            low_tokens=low,
+            max_units=max_units,
+            speak=ranges,
+            kv_cache_dtype=kv_dtype,
+        )
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {
+        ".json": TurnsFormat.json,
+        ".csv": TurnsFormat.csv,
+        ".html": TurnsFormat.html,
+        ".htm": TurnsFormat.html,
+    }.get(suffix, TurnsFormat.table)
+    if fmt is TurnsFormat.table:
+        console = _file_console(output) if output else Console()
+        try:
+            timeline.show(console=console, rows=rows)
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    else:
+        renderers = {
+            TurnsFormat.json: timeline.to_json,
+            TurnsFormat.csv: timeline.to_csv,
+            TurnsFormat.html: timeline.to_html,
+        }
+        _emit(renderers[fmt](), output)
 
 
 @app.command()

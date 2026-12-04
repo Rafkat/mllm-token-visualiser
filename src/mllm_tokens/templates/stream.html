@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface-1: #fcfcfb;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  --hover-wash: rgba(11, 11, 11, 0.04);
+  --status-warning: #fab219;
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+  --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface-1: #1a1a19;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+    --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface-1: #1a1a19;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+  --grid: #2c2c2a; --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10); --hover-wash: rgba(255, 255, 255, 0.05);
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+  --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--page); color: var(--text-primary);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px;
+}
+main { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+header .titles { flex: 1 1 420px; min-width: 0; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.subtitle { color: var(--text-secondary); margin: 2px 0 0; }
+.actions { display: flex; gap: 8px; }
+button {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+button:hover { background: var(--hover-wash); }
+button:focus-visible, svg:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; min-width: 0; }
+.card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
+.card-head p { color: var(--text-secondary); margin: 0; flex: 1 1 260px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-secondary); }
+.legend .key { display: inline-flex; align-items: center; gap: 6px; }
+.line-key { width: 14px; height: 2px; border-radius: 1px; display: inline-block; flex: none; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; }
+.chart svg text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
+.tooltip {
+  position: absolute; pointer-events: none; z-index: 2; min-width: 200px; max-width: 360px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px;
+}
+.tooltip .head { font-weight: 600; color: var(--text-primary); margin-bottom: 4px; }
+.tooltip .row { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.tooltip .row .v { margin-left: auto; padding-left: 12px; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.note { color: var(--text-muted); font-size: 12px; margin: 6px 0 0; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table-wrap { overflow-x: auto; }
+.warning { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+.warning .icon { color: var(--status-warning); font-weight: 700; flex: none; }
+.warning .label { font-weight: 600; flex: none; }
+.muted { color: var(--text-muted); }
+[hidden] { display: none !important; }
+@media print { .actions { display: none; } .viz-root { background: #fff; } }
+
+.viz-root { --kind-text: #2a78d6; --kind-image: #eb6834; --kind-video: #1baf7a; --kind-audio: #eda100; --kind-template: #898781; }
+:root[data-theme="dark"] .viz-root { --kind-text: #3987e5; --kind-image: #d95926; --kind-video: #199e70; --kind-audio: #c98500; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .viz-root { --kind-text: #3987e5; --kind-image: #d95926; --kind-video: #199e70; --kind-audio: #c98500; } }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.tile .label { color: var(--text-secondary); }
+.tile .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .note { color: var(--text-muted); font-size: 12px; }
+.tile.hero .value { font-size: 40px; line-height: 1.1; }
+.swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.chart .col:hover, .chart .col.active { filter: brightness(1.12); }
+
+.segbar { display: flex; gap: 2px; height: 22px; }
+.segbar span { border-radius: 3px; min-width: 2px; }
+.units { display: grid; grid-template-columns: max-content 1fr max-content; gap: 8px 12px; align-items: center; }
+.units .who { color: var(--text-secondary); white-space: nowrap; }
+.units .val { font-variant-numeric: tabular-nums; color: var(--text-secondary); text-align: right; white-space: nowrap; }
+.units .val strong { color: var(--text-primary); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<main id="app">
+  <header>
+    <div class="titles">
+      <h1 id="title"></h1>
+      <p class="subtitle" id="subtitle"></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="theme-toggle">Theme: auto</button>
+      <button type="button" id="download-json">Download JSON</button>
+    </div>
+  </header>
+  <section class="card tiles" id="tiles" aria-label="Summary"></section>
+  <section class="card" aria-labelledby="cache-title">
+    <div class="card-head">
+      <h2 id="cache-title">KV cache over time</h2>
+      <p id="cache-note"></p>
+    </div>
+    <div class="chart" id="cache-chart"></div>
+    <div class="legend" id="cache-legend"></div>
+  </section>
+  <section class="card" aria-labelledby="unit-title">
+    <div class="card-head">
+      <h2 id="unit-title">One second of stream</h2>
+      <p>Tokens a unit adds to the cache, by kind.</p>
+    </div>
+    <div id="unit-chart"></div>
+    <div class="legend" id="unit-legend"></div>
+  </section>
+  <section class="card" aria-labelledby="table-title">
+    <div class="card-head">
+      <h2 id="table-title">All units</h2>
+      <button type="button" data-toggle="units-table">Show table</button>
+    </div>
+    <div class="table-wrap" id="units-table" hidden></div>
+  </section>
+  <section class="card" aria-labelledby="notes-title">
+    <div class="card-head"><h2 id="notes-title">Assumptions</h2></div>
+    <div id="notes"></div>
+  </section>
+</main>
+</div>
+<script type="application/json" id="stream-payload">__PAYLOAD__</script>
+<script>
+(() => {
+  "use strict";
+  const data = JSON.parse(document.getElementById("stream-payload").textContent);
+  const SVG = "http://www.w3.org/2000/svg";
+  const KINDS = ["text", "image", "video", "audio", "template"];
+  const nf = new Intl.NumberFormat("en-US");
+  const fmt = (n) => nf.format(Math.round(n));
+  const pctFormat = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 0 });
+  function formatBytes(value) {
+    if (value === null || value === undefined) return "—";
+    const sign = value < 0 ? "−" : "";
+    let size = Math.abs(value);
+    for (const unit of ["B", "KiB", "MiB", "GiB"]) {
+      if (size < 1024 || unit === "GiB") return sign + (unit === "B" ? `${fmt(size)} B` : `${size.toFixed(2)} ${unit}`);
+      size /= 1024;
+    }
+  }
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "style") node.style.cssText = value;
+      else node.setAttribute(key, value === true ? "" : value);
+    }
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+  function svg(tag, attrs = {}, text) {
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function niceMax(value) {
+    if (value <= 0) return 1;
+    const mag = 10 ** Math.floor(Math.log10(value));
+    for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (value <= m * mag) return m * mag;
+    return 10 * mag;
+  }
+  function ticks(max, count) {
+    const raw = max / Math.max(1, count);
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    let step = 10 * mag;
+    for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * mag) { step = m * mag; break; }
+    const out = [];
+    for (let t = 0; t <= max + step * 1e-9; t += step) out.push(+t.toFixed(10));
+    return out;
+  }
+  const compact = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${+(n / 1e3).toFixed(1)}K` : fmt(n);
+  const tokenAxis = () => ({ scale: 1, format: compact });
+  function byteAxis(max) {
+    let k = 0;
+    while (k < 3 && max / 1024 ** (k + 1) >= 1) k += 1;
+    const unit = ["B", "KiB", "MiB", "GiB"][k];
+    return { scale: 1024 ** k, format: (t) => `${nf.format(+t.toFixed(2))} ${unit}` };
+  }
+  const swatch = (c) => el("span", { class: "swatch", style: `background:${c}` });
+  const kindColor = (k) => `var(--kind-${k})`;
+
+  const units = data.units;
+  const st = data.settings;
+  const s = data.summary;
+  const KIND_COLORS = { image: "var(--kind-image)", audio: "var(--kind-audio)", template: "var(--kind-template)", generated: "var(--series-7)" };
+  const UNIT_KINDS = ["image", "audio", "template", "generated"];
+  const perToken = data.kv_cache_bytes_per_token;
+
+  document.getElementById("title").textContent = `${data.model_id} · duplex streaming`;
+  const inputs = [st.video ? `${st.frames_per_unit} frame/s at ${st.frame_size[0]}×${st.frame_size[1]}` : null, st.audio ? "audio" : null].filter(Boolean).join(" + ");
+  const windowText = st.window === "basic" ? `basic window ${fmt(st.high_tokens)} → ${fmt(st.low_tokens)} tokens`
+    : st.window === "context" ? `context window, ${st.max_units} units` : "no sliding window";
+  document.getElementById("subtitle").textContent = `${+st.seconds.toFixed(2)} s · ${inputs} · ${windowText} · KV cache ${data.kv_cache_dtype}`;
+  const tile = (name, value, note, hero) => el("div", { class: hero ? "tile hero" : "tile" },
+    el("div", { class: "label" }, name), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
+  const tiles = document.getElementById("tiles");
+  tiles.append(tile("Peak cache", fmt(s.peak_tokens), `tokens · ${formatBytes(s.peak_kv_cache_bytes)}`, true));
+  tiles.append(tile("Per second", s.listening_tokens_per_second ? fmt(s.listening_tokens_per_second) : "—",
+    s.speaking_tokens_per_second ? `listening; ${fmt(s.speaking_tokens_per_second)} speaking` : "tokens while listening"));
+  tiles.append(tile("System prompt", fmt(data.system_tokens), st.system_parts.ref_audio ? `incl. ${fmt(st.system_parts.ref_audio)} reference-voice tokens` : "kept by every window"));
+  tiles.append(tile("Evicted", fmt(s.evicted_tokens), `${fmt(s.window_events)} window steps`));
+  tiles.append(tile("Context limit", data.max_position_embeddings ? fmt(data.max_position_embeddings) : "—",
+    s.over_context_at_second !== null ? `exceeded at ${fmt(s.over_context_at_second)} s` : "not reached"));
+
+  // Line chart of the cache length (tokens) over time, with reference lines.
+  function cacheChart(host) {
+    host.replaceChildren();
+    const refs = [];
+    if (st.window === "basic") refs.push({ value: st.high_tokens, label: "high watermark" }, { value: st.low_tokens, label: "low watermark" });
+    const maxCache = Math.max(...units.map((u) => u.peak_tokens), data.system_tokens);
+    if (data.max_position_embeddings && data.max_position_embeddings <= maxCache * 1.5) refs.push({ value: data.max_position_embeddings, label: "context limit" });
+    const yTop = Math.max(maxCache, ...refs.map((r) => r.value));
+    const width = Math.max(360, host.clientWidth);
+    const left = 76, right = 16, top = 14, bottom = 40, height = 300;
+    const plotW = width - left - right, plotH = height - top - bottom;
+    const yMax = niceMax(yTop);
+    const xMax = Math.max(1, units.length);
+    const xs = (t) => left + (t / xMax) * plotW;
+    const ys = (v) => top + plotH - (v / yMax) * plotH;
+    const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, tabindex: "0", role: "img",
+      "aria-label": `Line chart of the KV cache length over ${units.length} seconds. Use the arrow keys to step through seconds.` });
+    for (const t of ticks(yMax, 5)) {
+      root.append(svg("line", { x1: left, x2: left + plotW, y1: ys(t), y2: ys(t), stroke: "var(--grid)" }));
+      root.append(svg("text", { x: left - 8, y: ys(t) + 4, "text-anchor": "end", fill: "var(--text-muted)" }, compact(t)));
+    }
+    root.append(svg("line", { x1: left, x2: left + plotW, y1: top + plotH, y2: top + plotH, stroke: "var(--axis)" }));
+    for (const t of ticks(xMax, Math.max(2, Math.floor(plotW / 70)))) {
+      root.append(svg("text", { x: xs(t), y: top + plotH + 16, "text-anchor": t === 0 ? "start" : "middle", fill: "var(--text-muted)" }, `${fmt(t)} s`));
+    }
+    root.append(svg("text", { x: left + plotW / 2, y: height - 4, "text-anchor": "middle", fill: "var(--text-secondary)" }, "Stream time"));
+    for (const r of refs) {
+      root.append(svg("line", { x1: left, x2: left + plotW, y1: ys(r.value), y2: ys(r.value), stroke: "var(--text-muted)", "stroke-dasharray": "4 4" }));
+      root.append(svg("text", { x: left + 6, y: ys(r.value) - 5, "text-anchor": "start", fill: "var(--text-secondary)", "paint-order": "stroke", stroke: "var(--surface-1)", "stroke-width": 4 }, `${r.label} ${fmt(r.value)}`));
+    }
+    // Path: rises to the peak at the end of each unit, then drops on eviction.
+    let d = `M${xs(0).toFixed(1)},${ys(data.system_tokens).toFixed(1)}`;
+    for (const u of units) {
+      d += `L${xs(u.index + 1).toFixed(1)},${ys(u.peak_tokens).toFixed(1)}`;
+      if (u.evicted_tokens) d += `L${xs(u.index + 1).toFixed(1)},${ys(u.cache_tokens).toFixed(1)}`;
+    }
+    root.append(svg("path", { d, fill: "none", stroke: "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round" }));
+    for (const u of units.filter((x) => x.speaking)) {
+      root.append(svg("rect", { x: xs(u.index), y: top + plotH + 2, width: Math.max(1, xs(u.index + 1) - xs(u.index)), height: 4, fill: "var(--series-7)" }));
+    }
+    const cross = svg("line", { y1: top, y2: top + plotH, stroke: "var(--text-secondary)", visibility: "hidden" });
+    const dot = svg("circle", { r: 4, fill: "var(--series-1)", stroke: "var(--surface-1)", "stroke-width": 2, visibility: "hidden" });
+    root.append(cross, dot);
+    const tip = el("div", { class: "tooltip", hidden: true });
+    let index = -1;
+    function show(k) {
+      index = k;
+      const u = units[k];
+      const x = xs(u.index + 1);
+      cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", x); dot.setAttribute("cy", ys(u.cache_tokens)); dot.setAttribute("visibility", "visible");
+      tip.replaceChildren(el("div", { class: "head" }, `Second ${fmt(u.index)}–${fmt(u.index + 1)} · ${u.speaking ? "speaking" : "listening"}`),
+        el("div", { class: "row" }, "cache", el("span", { class: "v" }, `${fmt(u.cache_tokens)} tokens`)),
+        el("div", { class: "row" }, "KV cache", el("span", { class: "v" }, formatBytes(u.kv_cache_bytes))),
+        el("div", { class: "row" }, "units in cache", el("span", { class: "v" }, fmt(u.units_in_cache))),
+        el("div", { class: "row" }, "this unit", el("span", { class: "v" }, `+${fmt(u.unit_tokens)}`)),
+        u.evicted_tokens ? el("div", { class: "row" }, `window dropped ${fmt(u.evicted_units)} units`, el("span", { class: "v" }, `−${fmt(u.evicted_tokens)}`)) : null,
+        u.previous_tokens ? el("div", { class: "row" }, "previous block", el("span", { class: "v" }, fmt(u.previous_tokens))) : null,
+        u.over_context ? el("div", { class: "row" }, "⚠ over the context limit") : null);
+      tip.hidden = false;
+      tip.style.left = `${Math.max(0, Math.min(x + 12, host.clientWidth - 260))}px`;
+      tip.style.top = `${top}px`;
+    }
+    const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); };
+    root.addEventListener("pointermove", (event) => {
+      const px = event.clientX - root.getBoundingClientRect().left;
+      if (px < left || px > left + plotW + 4 || !units.length) { hide(); return; }
+      show(Math.min(units.length - 1, Math.max(0, Math.round(((px - left) / plotW) * xMax) - 1)));
+    });
+    root.addEventListener("pointerleave", hide);
+    root.addEventListener("focus", () => units.length && show(index < 0 ? 0 : index));
+    root.addEventListener("blur", hide);
+    root.addEventListener("keydown", (event) => {
+      if (!["ArrowRight", "ArrowLeft", "Home", "End", "PageUp", "PageDown"].includes(event.key) || !units.length) return;
+      event.preventDefault();
+      const big = Math.max(1, Math.round(units.length / 20));
+      const delta = { ArrowRight: 1, ArrowLeft: -1, PageDown: big, PageUp: -big }[event.key];
+      if (event.key === "Home") show(0);
+      else if (event.key === "End") show(units.length - 1);
+      else show(Math.min(units.length - 1, Math.max(0, index + delta)));
+    });
+    host.append(root, tip);
+  }
+  document.getElementById("cache-note").textContent =
+    st.window === "off" ? "The cache grows by one unit per second; nothing is evicted." :
+    st.window === "basic" ? "When the cache passes the high watermark, the oldest units are dropped until it is at most the low watermark. The system prompt is kept." :
+    `When there are more than ${st.max_units} units, the oldest are dropped; text they generated moves to a previous block of at most ${fmt(st.previous_max_tokens)} tokens.`;
+  document.getElementById("cache-legend").append(
+    el("span", { class: "key" }, swatch("var(--series-1)"), "cache length"),
+    ...(units.some((u) => u.speaking) ? [el("span", { class: "key" }, swatch("var(--series-7)"), "speaking (marks under the axis)")] : []));
+
+  // Typical units.
+  const typical = [units.find((u, i) => i > 0 && !u.speaking) || units.find((u) => !u.speaking), units.find((u) => u.speaking)].filter(Boolean);
+  const largest = Math.max(...typical.map((u) => u.unit_tokens));
+  const rows = el("div", { class: "units" });
+  for (const u of typical) {
+    const present = UNIT_KINDS.filter((k) => u.tokens[k] > 0);
+    const bar = el("div", { class: "segbar", style: `width:${(u.unit_tokens / largest) * 100}%`, role: "img",
+      "aria-label": present.map((k) => `${k} ${fmt(u.tokens[k])}`).join(", ") },
+      ...present.map((k) => el("span", { style: `flex:${u.tokens[k]} 1 0;background:${KIND_COLORS[k]}`, title: `${k}: ${fmt(u.tokens[k])}` })));
+    rows.append(el("span", { class: "who" }, u.speaking ? "speaking" : "listening"), el("div", {}, bar),
+      el("span", { class: "val" }, el("strong", {}, fmt(u.unit_tokens)), " · " + present.map((k) => `${k} ${fmt(u.tokens[k])}`).join(", ")));
+  }
+  document.getElementById("unit-chart").append(rows);
+  document.getElementById("unit-legend").append(...UNIT_KINDS.filter((k) => typical.some((u) => u.tokens[k] > 0)).map((k) => el("span", { class: "key" }, swatch(KIND_COLORS[k]), k)));
+
+  // Table (first 2,000 units).
+  const LIMIT = 2000;
+  const cols = [
+    ["Second", (u) => fmt(u.index), true], ["State", (u) => u.speaking ? "speak" : "listen"],
+    ...UNIT_KINDS.map((k) => [k, (u) => fmt(u.tokens[k] || 0), true]),
+    ["Unit", (u) => fmt(u.unit_tokens), true], ["Peak", (u) => fmt(u.peak_tokens), true],
+    ["Cache", (u) => fmt(u.cache_tokens), true], ["Units", (u) => fmt(u.units_in_cache), true],
+    ["Evicted", (u) => u.evicted_tokens ? fmt(u.evicted_tokens) : "", true],
+    ["KV cache", (u) => formatBytes(u.kv_cache_bytes), true],
+  ];
+  const tableHost = document.getElementById("units-table");
+  tableHost.append(el("table", {},
+    el("thead", {}, el("tr", {}, ...cols.map(([name, , num]) => el("th", { class: num ? "num" : null, scope: "col" }, name)))),
+    el("tbody", {}, ...units.slice(0, LIMIT).map((u) => el("tr", {}, ...cols.map(([, value, num]) => el("td", { class: num ? "num" : null }, value(u))))))));
+  if (units.length > LIMIT) tableHost.append(el("p", { class: "muted" }, `First ${fmt(LIMIT)} of ${fmt(units.length)} units; see the JSON or CSV output.`));
+
+  document.getElementById("notes").append(el("ul", {}, ...data.assumptions.map((a) => el("li", { class: "muted" }, a))));
+
+  const themes = ["auto", "light", "dark"];
+  const toggle = document.getElementById("theme-toggle");
+  let theme = 0;
+  const setTheme = (name) => {
+    theme = themes.indexOf(name);
+    if (name === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = name;
+    toggle.textContent = `Theme: ${name}`;
+  };
+  toggle.addEventListener("click", () => setTheme(themes[(theme + 1) % themes.length]));
+  const initial = new URLSearchParams(location.search).get("theme");
+  if (initial === "light" || initial === "dark") setTheme(initial);
+  document.getElementById("download-json").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const link = el("a", { href: URL.createObjectURL(blob), download: "stream.json" });
+    document.body.append(link); link.click(); link.remove();
+  });
+  for (const button of document.querySelectorAll("[data-toggle]")) {
+    const target = document.getElementById(button.dataset.toggle);
+    button.setAttribute("aria-controls", target.id);
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => {
+      target.hidden = !target.hidden;
+      button.textContent = target.hidden ? "Show table" : "Hide table";
+      button.setAttribute("aria-expanded", String(!target.hidden));
+    });
+  }
+  const host = document.getElementById("cache-chart");
+  cacheChart(host);
+  let drawn = document.getElementById("app").clientWidth;
+  new ResizeObserver(() => {
+    const w = document.getElementById("app").clientWidth;
+    if (w !== drawn) { drawn = w; requestAnimationFrame(() => cacheChart(host)); }
+  }).observe(document.getElementById("app"));
+})();
+</script>
+</body>
+</html>
