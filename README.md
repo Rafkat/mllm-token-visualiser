@@ -31,6 +31,16 @@ Gemma 4 modality support depends on the selected checkpoint and its processor. T
 
 MiniCPM-o 4.5 images in a chat without video use the processor's default slicing (`max_slice_nums=9`), as `model.chat()` does in the model card's image examples: a large image is encoded as the source image plus a grid of slices, 64 tokens each (448 image tokens at 1280×720, 576 at 1920×1080, 64 for images up to about 448×448). The media properties report `slices` (the encoded pieces) and `max_slice_nums`. Versions up to 0.9.0 always used `max_slice_nums=1` and counted 64 tokens for any image.
 
+`--max-slice-nums N` (CLI: `analyze`, `compare`, `conversations`, `turns`, `sweep`, `fit`) or `Analyzer.from_pretrained(..., options={"max_slice_nums": N})` sets the slicing limit for every image and video frame, as `model.chat(max_slice_nums=N)` does. More slices cost more tokens until the image's own size limits them (about one slice per 448×448 of area); image tokens from the real processor:
+
+| Image | 1 | 2 | 4 | 6 | 9 (default) | 12 | 16 |
+|---|---|---|---|---|---|---|---|
+| 1280×720 | 64 | 192 | 256 | 448 | 448 | 448 | 448 |
+| 1920×1080 | 64 | 192 | 256 | 448 | 576 | 832 | 832 |
+| 3840×2160 | 64 | 192 | 256 | 448 | 576 | 832 | 1,024 |
+
+Other models ignore the option and add a warning to the report.
+
 MiniCPM-o 4.5 video frames are sampled the way `minicpmo-utils` 1.0.6 (`get_video_frame_audio_segments`, used by the model card) does it: one frame per started second (`ceil(duration)` frames), or 64 uniformly spaced frames for videos longer than 64 seconds. Each frame is one image with `max_slice_nums=1`, and `use_image_id=False` when the conversation contains video. Frames are decoded with PyAV, so this path does not need the `ffmpeg` executable. The `stack_frames` high-refresh mode and the `MAX_NUM_FRAMES` environment override are not modelled.
 
 The Nemotron adapter has been checked against the processor of

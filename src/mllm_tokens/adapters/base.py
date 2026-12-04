@@ -25,10 +25,22 @@ class MediaSource:
 
 
 class ModelAdapter(ABC):
-    def __init__(self, model_id: str, processor: Any, config: Any) -> None:
+    # Processing options this adapter accepts (see ``Analyzer.from_pretrained``).
+    OPTIONS: tuple[str, ...] = ()
+
+    def __init__(
+        self,
+        model_id: str,
+        processor: Any,
+        config: Any,
+        options: dict[str, Any] | None = None,
+    ) -> None:
         self.model_id = model_id
         self.processor = processor
         self.config = config
+        given = dict(options or {})
+        self.options = {k: v for k, v in given.items() if k in self.OPTIONS}
+        self.ignored_options = tuple(sorted(k for k in given if k not in self.OPTIONS))
 
     @abstractmethod
     def analyze(

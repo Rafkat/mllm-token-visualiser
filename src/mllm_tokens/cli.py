@@ -124,6 +124,14 @@ RemoteCodeOpt = Annotated[
         help="Allow processors that run code from the model repository.",
     ),
 ]
+MaxSlicesOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--max-slice-nums",
+        min=1,
+        help="MiniCPM-o: most slices per image (processor default 9; 1: none).",
+    ),
+]
 DtypeOpt = Annotated[
     str, typer.Option("--kv-dtype", help="KV-cache dtype for the estimate.")
 ]
@@ -158,6 +166,7 @@ def analyze(
     ] = None,
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
     show_template: Annotated[
@@ -174,7 +183,12 @@ def analyze(
     """Analyze one conversation with one model."""
     messages = build_messages(content, system, messages_file)
     report = _load_and_analyze(
-        model, messages, trust_remote_code, kv_dtype, generation_prompt
+        model,
+        messages,
+        trust_remote_code,
+        kv_dtype,
+        generation_prompt,
+        _options(max_slice_nums),
     )
     fmt = output_format or _format_from_suffix(output) or AnalyzeFormat.table
 
@@ -206,6 +220,7 @@ def compare(
     ] = CompareFormat.table,
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -222,7 +237,12 @@ def compare(
     for model in models:
         try:
             report = _load_and_analyze(
-                model, messages, trust_remote_code, kv_dtype, generation_prompt
+                model,
+                messages,
+                trust_remote_code,
+                kv_dtype,
+                generation_prompt,
+                _options(max_slice_nums),
             )
         except Exception as error:  # noqa: BLE001 - shown per model, run continues
             results.append((model, f"{type(error).__name__}: {error}"))
@@ -280,6 +300,7 @@ def conversations(
         ),
     ] = 1,
     trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -298,7 +319,9 @@ def conversations(
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
 
-    analyzer = Analyzer.from_pretrained(model, trust_remote_code=trust_remote_code)
+    analyzer = Analyzer.from_pretrained(
+        model, trust_remote_code=trust_remote_code, **_load_options(max_slice_nums)
+    )
     total = len(items)
     done = 0
 
@@ -362,6 +385,7 @@ def turns(
     ] = None,
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how the context and KV cache grow message by message.
@@ -374,7 +398,9 @@ def turns(
     from mllm_tokens.turns import analyze_turns, step_indices
 
     messages = build_messages(content, system, messages_file)
-    analyzer = Analyzer.from_pretrained(model, trust_remote_code=trust_remote_code)
+    analyzer = Analyzer.from_pretrained(
+        model, trust_remote_code=trust_remote_code, **_load_options(max_slice_nums)
+    )
     count = len(step_indices(messages))
     done = 0
 
@@ -608,6 +634,7 @@ def sweep(
     ] = None,
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how tokens grow with image size or video/audio duration.
@@ -648,6 +675,7 @@ def sweep(
         fps=fps,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
+        options=_options(max_slice_nums),
         trust_remote_code=trust_remote_code,
         on_point=progress,
     )
@@ -738,6 +766,7 @@ def fit(
     ] = None,
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Find the most images, or seconds of video or audio, that fit.
@@ -780,6 +809,7 @@ def fit(
         max_amount=max_amount,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
+        options=_options(max_slice_nums),
         trust_remote_code=trust_remote_code,
         on_probe=progress,
     )
@@ -941,10 +971,15 @@ def _load_and_analyze(
     trust_remote_code: bool,
     kv_dtype: str,
     generation_prompt: bool,
+    options: dict[str, Any] | None = None,
 ) -> TokenReport:
     from mllm_tokens.analyzer import Analyzer
 
-    analyzer = Analyzer.from_pretrained(model, trust_remote_code=trust_remote_code)
+    analyzer = Analyzer.from_pretrained(
+        model,
+        trust_remote_code=trust_remote_code,
+        **({"options": options} if options else {}),
+    )
     return analyzer.analyze(
         messages, add_generation_prompt=generation_prompt, kv_cache_dtype=kv_dtype
     )
@@ -1119,6 +1154,17 @@ def _rows_csv(rows: list[dict]) -> str:
     writer.writeheader()
     writer.writerows(rows)
     return buffer.getvalue()
+
+
+def _options(max_slice_nums: int | None) -> dict[str, Any] | None:
+    """Adapter options from the CLI flags (see Analyzer.from_pretrained)."""
+    return {"max_slice_nums": max_slice_nums} if max_slice_nums else None
+
+
+def _load_options(max_slice_nums: int | None) -> dict[str, Any]:
+    """Keyword arguments for Analyzer.from_pretrained, only when set."""
+    options = _options(max_slice_nums)
+    return {"options": options} if options else {}
 
 
 def main() -> None:

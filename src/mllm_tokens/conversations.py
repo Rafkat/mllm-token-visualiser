@@ -526,6 +526,7 @@ def analyze_conversations(
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
     on_conversation: Callable[[ConversationStats], None] | None = None,
+    options: dict[str, Any] | None = None,
     block_size: int = 1,
 ) -> ConversationSetReport:
     """Analyse each conversation with one model.
@@ -540,7 +541,11 @@ def analyze_conversations(
     if isinstance(model, str):
         from mllm_tokens.analyzer import Analyzer
 
-        analyzer = Analyzer.from_pretrained(model, trust_remote_code=trust_remote_code)
+        analyzer = Analyzer.from_pretrained(
+            model,
+            trust_remote_code=trust_remote_code,
+            **({"options": options} if options else {}),
+        )
         model_id = model
     else:
         analyzer = model

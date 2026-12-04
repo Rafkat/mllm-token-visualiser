@@ -204,6 +204,7 @@ def analyze_turns(
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
     on_step: Callable[[TurnStep], None] | None = None,
+    options: dict[str, Any] | None = None,
 ) -> TurnGrowth:
     """Analyse each prefix of ``messages`` (see the module docstring).
 
@@ -213,7 +214,11 @@ def analyze_turns(
     if isinstance(model, str):
         from mllm_tokens.analyzer import Analyzer
 
-        analyzer = Analyzer.from_pretrained(model, trust_remote_code=trust_remote_code)
+        analyzer = Analyzer.from_pretrained(
+            model,
+            trust_remote_code=trust_remote_code,
+            **({"options": options} if options else {}),
+        )
         model_id: str | None = model
     else:
         analyzer = model
