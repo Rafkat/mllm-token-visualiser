@@ -111,7 +111,7 @@ for item in report.media:
     print(item.modality, item.tokens, item.overhead_tokens, item.properties)
 ```
 
-Measured with `Qwen/Qwen3-VL-8B-Instruct` and Transformers 5.14.1 on `examples/assets/video_sample.mp4` (1024×432, 25.1 s, 23.976 fps):
+Measured with `Qwen/Qwen3-VL-8B-Instruct` and Transformers 5.26.0 on `examples/assets/video_sample.mp4` (1024×432, 25.1 s, 23.976 fps):
 
 ```text
 video 11200 207 {'duration_seconds': 25.108, 'grid_thw': [25, 28, 64], 'frames_sampled': 50,
@@ -131,7 +131,7 @@ report.show(width=80, map_rows=4)  # bar/map width in cells, map height in rows
 Abridged output (bar shortened, one item row shown) for `Qwen/Qwen3-VL-8B-Instruct` with `examples/detailed_report.py`:
 
 ```text
-Total tokens          11,639
+Total tokens          11,636
 KV cache (estimate)   1.60 GiB  (144.00 KiB per token, bfloat16)
 
 Composition
@@ -338,12 +338,12 @@ mllm-tokens compare examples/assets/video_sample.mp4 "Describe the video." \
 
 Other options: `--trust-remote-code` (MiniCPM-o and Nemotron processors), `--kv-dtype`, `--no-generation-prompt`, and `--embed-media` for HTML. With several messages, `compare` adds a "Tokens per message" table and marks each model's largest message with `*`. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
 
-Output of the `compare` command above with the 25 s sample video (processor and config files only; transformers 5.14.1 and 5.24.1 give the same output):
+Output of the `compare` command above with the 25 s sample video (processor and config files only, transformers 5.26.0):
 
 ```text
 Tokens by kind
  Model                                               Total  Text   Video  Template  KV cache (est.)  Warnings
- Qwen/Qwen3-VL-8B-Instruct                          11,429     4  11,200       225         1.57 GiB         0
+ Qwen/Qwen3-VL-8B-Instruct                          11,427     4  11,200       223         1.57 GiB         0
  google/gemma-4-e4b-it                               2,220     4   1,920       296        54.65 MiB         0
  nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8  13,971     5  13,056       910        81.86 MiB       ⚠ 1
 ```
@@ -363,7 +363,7 @@ mllm-tokens sweep audio -m google/gemma-4-e4b-it -m openbmb/MiniCPM-o-4_5 --trus
 
 Formats are `table` (default), `json`, `csv`, and `html` (line charts of tokens and KV cache with hover details and a table view), or inferred from `-o`. A model that cannot take the modality gets error points and the others continue. In Python, `mllm_tokens.sweep.sweep(models, "video", seconds=[...])` returns a `SweepResult` with the same exports.
 
-Video tokens with defaults (1280×720 at 24 fps; frames sampled in parentheses; processor and config files only, transformers 5.14.1):
+Video tokens with defaults (1280×720 at 24 fps; frames sampled in parentheses; processor and config files only, transformers 5.26.0):
 
 | Duration | Qwen3-VL-8B | Qwen3-Omni | Gemma 4 E4B | Gemma 4 12B | MiniCPM-o 4.5 | Nemotron 3 Nano Omni |
 |---|---|---|---|---|---|---|
@@ -398,7 +398,7 @@ mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct chats/ -o chats.html
 
 Input is one or more `.jsonl` files (one conversation per line), `.json` files (one conversation, a list of them, or `{"conversations": [...]}`), or directories of them. A conversation is a list of messages in the `--messages` format, or `{"id": ..., "messages": [...]}`; without an `id` it is named after the file (`chats:3` for the third conversation of `chats.jsonl`). Each conversation is a separate prompt with its own context: totals add the prompts up, and the summed KV cache is the memory to hold all of their caches at once. A conversation that fails is reported as an error and the rest are still analysed.
 
-Formats are `table` (default; `--top N` limits the tables to the N largest conversations), `json`, `csv` (one row per conversation), `messages-csv` (one row per message of every conversation), and `html`: stacked bars per conversation that open into per-message bars, a conversation × message heatmap marking each conversation's largest message, the average message by position, and per-role totals, each with a table view. Output for `examples/assets/conversations.jsonl` (processor and config files only, transformers 5.14.1; column widths shortened):
+Formats are `table` (default; `--top N` limits the tables to the N largest conversations), `json`, `csv` (one row per conversation), `messages-csv` (one row per message of every conversation), and `html`: stacked bars per conversation that open into per-message bars, a conversation × message heatmap marking each conversation's largest message, the average message by position, and per-role totals, each with a table view. Output for `examples/assets/conversations.jsonl` (processor and config files only, transformers 5.26.0; column widths shortened):
 
 ```text
 Conversations          5
@@ -460,16 +460,16 @@ mllm-tokens turns google/gemma-4-12B-it --messages examples/assets/conversation.
 
 For each user or system message, it processes the conversation up to that message with the generation prompt, as a chat application sends it: the server keeps the common token prefix with its cache and prefills the rest. For each assistant message, it assumes the model generated exactly that text and the template's end-of-turn tokens after the prompt it was given, and appends them to the cache. The output shows the context and KV cache after each message, the tokens reused, prefilled, and generated at each step, and the total prefill with the cache kept compared with processing every prompt from scratch. Formats are `table`, `json`, `csv`, and `html` (charts of the context by kind, the work per step, and the KV cache, with a table view). In Python: `mllm_tokens.turns.analyze_turns(analyzer, messages)` returns a `TurnGrowth`.
 
-Some chat templates render earlier turns differently from how the model generated them. The next prompt then differs from the cache before its end: the cache is valid only up to the first differing token, and the rest, including the earlier answer, is prefilled again. The output marks these steps and says what the cache and the new prompt hold at that position. With `examples/assets/conversation.json` (processor and config files only, transformers 5.14.1):
+Some chat templates render earlier turns differently from how the model generated them. The next prompt then differs from the cache before its end: the cache is valid only up to the first differing token, and the rest, including the earlier answer, is prefilled again. The output marks these steps and says what the cache and the new prompt hold at that position. With `examples/assets/conversation.json` (processor and config files only, transformers 5.26.0):
 
 | Model | Final context | Prefilled, cache kept / from scratch | Cache breaks |
 |---|---|---|---|
 | Gemma 4 E4B | 3,186 | 3,159 / 6,014 | none |
 | Gemma 4 12B | 3,190 | 3,198 / 6,026 | messages 3 and 5: the generation prompt opens an empty thought channel (`<\|channel>thought\n<channel\|>`) that earlier answers lose; 35 cached tokens dropped |
-| Qwen3-VL-8B | 11,679 (message 4) | 11,652 / 11,886 | none (message 5 has audio, which Qwen3-VL does not accept) |
+| Qwen3-VL-8B | 11,677 (message 4) | 11,650 / 11,884 | none (message 5 has audio, which Qwen3-VL does not accept) |
 | Qwen3-Omni | 11,805 | 11,778 / 23,476 | none |
-| Qwen3.5-9B | 11,684 (message 4) | 11,670 / 11,890 | message 3: the generation prompt opens `<think>\n`, which earlier answers lose; 19 cached tokens dropped (message 5 has audio, which Qwen3.5 does not accept) |
-| Qwen4-35B-A3B (Transformers 5.26) | 11,696 (message 4) | 11,667 / 11,916 | none: earlier answers are rendered as generated (message 5 has audio, which Qwen4 does not accept) |
+| Qwen3.5-9B | 11,682 (message 4) | 11,668 / 11,888 | message 3: the generation prompt opens `<think>\n`, which earlier answers lose; 19 cached tokens dropped (message 5 has audio, which Qwen3.5 does not accept) |
+| Qwen4-35B-A3B | 11,696 (message 4) | 11,667 / 11,916 | none: earlier answers are rendered as generated (message 5 has audio, which Qwen4 does not accept) |
 | MiniCPM-o 4.5 | 2,124 | 2,213 / 4,067 | message 5: the generation prompt's empty `<think></think>` block is dropped from earlier answers. Message 3: the adapter passes `use_image_id=False` once a video is present (the model card's video setting), which re-renders the earlier image; 116 cached tokens dropped in total |
 | Nemotron 3 Nano Omni | 17,686 | 17,659 / 38,388 | none |
 
@@ -643,7 +643,7 @@ Gemma 4 layers differ, so its estimate is summed layer by layer, following `Gemm
 - The last `num_kv_shared_layers` layers reuse earlier layers' keys and values and add nothing (E2B: 20 of 35, E4B: 18 of 42).
 - Sliding-window layers keep at most `sliding_window - 1` positions.
 
-This matches the bytes held by a real `DynamicCache` exactly: we checked E2B, E4B, 26B-A4B, and 31B layouts with transformers 5.14.1 and 5.24.1, and the 12B layout with 5.14.1 and 5.25.0. Because the total no longer grows linearly, `kv_cache_bytes_per_token` is the average over the analysed context, and `kv_cache_bytes_by_kind()` splits the total in proportion to token counts.
+This matches the bytes held by a real `DynamicCache` exactly: we checked E2B, E4B, 26B-A4B, 31B, and 12B layouts with transformers 5.14.1 and 5.26.0 (and E2B to 31B also with 5.24.1). Because the total no longer grows linearly, `kv_cache_bytes_per_token` is the average over the analysed context, and `kv_cache_bytes_by_kind()` splits the total in proportion to token counts.
 
 ## Segments
 

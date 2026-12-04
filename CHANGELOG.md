@@ -18,6 +18,15 @@ behaviour).
   and `xgrammar`. The KV-cache estimate counts the `indexed_attention`
   layers' keys and values plus the indexer's compressed keys.
 
+### Changed
+
+- The lock file (development environment) uses Transformers 5.26.0, the
+  version a fresh install resolves; the dependency range is unchanged. The
+  dev group adds `tiktoken` and `xgrammar` for Qwen4's processor tests. Every
+  adapter passes its real-processor tests on 5.26.0. Counts follow the
+  installed processor: Qwen3-VL and Qwen3.5 prompts are 2 tokens shorter than
+  on 5.14.1 (chat template), and media counts are unchanged.
+
 ## [0.10.0] - 2026-12-04
 
 ### Added
