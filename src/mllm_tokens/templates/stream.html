@@ -219,12 +219,13 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   const units = data.units;
   const st = data.settings;
   const s = data.summary;
-  const KIND_COLORS = { image: "var(--kind-image)", audio: "var(--kind-audio)", template: "var(--kind-template)", generated: "var(--series-7)" };
-  const UNIT_KINDS = ["image", "audio", "template", "generated"];
+  const KIND_COLORS = { image: "var(--kind-image)", audio: "var(--kind-audio)", text: "var(--kind-text)", template: "var(--kind-template)", generated: "var(--series-7)" };
+  const UNIT_KINDS = ["image", "audio", "text", "template", "generated"];
   const perToken = data.kv_cache_bytes_per_token;
+  const textOnly = !st.video && !st.audio;
 
   document.getElementById("title").textContent = `${data.model_id} · duplex streaming`;
-  const inputs = [st.video ? `${st.frames_per_unit} frame/s at ${st.frame_size[0]}×${st.frame_size[1]}` : null, st.audio ? "audio" : null].filter(Boolean).join(" + ");
+  const inputs = [st.video ? `${st.frames_per_unit} frame/s at ${st.frame_size[0]}×${st.frame_size[1]}` : null, st.audio ? "audio" : null, Object.keys(st.text || {}).length ? `text in ${Object.keys(st.text).length} s` : null].filter(Boolean).join(" + ");
   const windowText = st.window === "basic" ? `basic window ${fmt(st.high_tokens)} → ${fmt(st.low_tokens)} tokens`
     : st.window === "context" ? `context window, ${st.max_units} units` : "no sliding window";
   document.getElementById("subtitle").textContent = `${+st.seconds.toFixed(2)} s · ${inputs} · ${windowText} · KV cache ${data.kv_cache_dtype}`;
@@ -232,7 +233,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     el("div", { class: "label" }, name), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const tiles = document.getElementById("tiles");
   tiles.append(tile("Peak cache", fmt(s.peak_tokens), `tokens · ${formatBytes(s.peak_kv_cache_bytes)}`, true));
-  tiles.append(tile("Per second", s.listening_tokens_per_second ? fmt(s.listening_tokens_per_second) : "—",
+  if (textOnly) tiles.append(tile("Text units", fmt(data.units.length), `${fmt(data.units.reduce((n, u) => n + u.tokens.text, 0))} text tokens sent`));
+  else tiles.append(tile("Per second", s.listening_tokens_per_second ? fmt(s.listening_tokens_per_second) : "—",
     s.speaking_tokens_per_second ? `listening; ${fmt(s.speaking_tokens_per_second)} speaking` : "tokens while listening"));
   tiles.append(tile("System prompt", fmt(data.system_tokens), st.system_parts.ref_audio ? `incl. ${fmt(st.system_parts.ref_audio)} reference-voice tokens` : "kept by every window"));
   tiles.append(tile("Evicted", fmt(s.evicted_tokens), `${fmt(s.window_events)} window steps`));
@@ -251,7 +253,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     const left = 76, right = 16, top = 14, bottom = 40, height = 300;
     const plotW = width - left - right, plotH = height - top - bottom;
     const yMax = niceMax(yTop);
-    const xMax = Math.max(1, units.length);
+    const xMax = Math.max(1, units.length ? units[units.length - 1].index + 1 : 1);
     const xs = (t) => left + (t / xMax) * plotW;
     const ys = (v) => top + plotH - (v / yMax) * plotH;
     const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, tabindex: "0", role: "img",
@@ -270,14 +272,23 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
       root.append(svg("text", { x: left + 6, y: ys(r.value) - 5, "text-anchor": "start", fill: "var(--text-secondary)", "paint-order": "stroke", stroke: "var(--surface-1)", "stroke-width": 4 }, `${r.label} ${fmt(r.value)}`));
     }
     // Path: rises to the peak at the end of each unit, then drops on eviction.
+    // Seconds without a unit (a text-only stream) keep the cache flat.
     let d = `M${xs(0).toFixed(1)},${ys(data.system_tokens).toFixed(1)}`;
+    let level = data.system_tokens;
     for (const u of units) {
+      d += `L${xs(u.index).toFixed(1)},${ys(level).toFixed(1)}`;
       d += `L${xs(u.index + 1).toFixed(1)},${ys(u.peak_tokens).toFixed(1)}`;
+      level = u.cache_tokens;
       if (u.evicted_tokens) d += `L${xs(u.index + 1).toFixed(1)},${ys(u.cache_tokens).toFixed(1)}`;
     }
     root.append(svg("path", { d, fill: "none", stroke: "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round" }));
     for (const u of units.filter((x) => x.speaking)) {
       root.append(svg("rect", { x: xs(u.index), y: top + plotH + 2, width: Math.max(1, xs(u.index + 1) - xs(u.index)), height: 4, fill: "var(--series-7)" }));
+    }
+    if (!textOnly) {
+      for (const u of units.filter((x) => x.tokens.text)) {
+        root.append(svg("circle", { cx: xs(u.index + 0.5), cy: top - 6, r: 4, fill: "var(--series-3)" }));
+      }
     }
     const cross = svg("line", { y1: top, y2: top + plotH, stroke: "var(--text-secondary)", visibility: "hidden" });
     const dot = svg("circle", { r: 4, fill: "var(--series-1)", stroke: "var(--surface-1)", "stroke-width": 2, visibility: "hidden" });
@@ -295,6 +306,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
         el("div", { class: "row" }, "KV cache", el("span", { class: "v" }, formatBytes(u.kv_cache_bytes))),
         el("div", { class: "row" }, "units in cache", el("span", { class: "v" }, fmt(u.units_in_cache))),
         el("div", { class: "row" }, "this unit", el("span", { class: "v" }, `+${fmt(u.unit_tokens)}`)),
+        u.tokens.text ? el("div", { class: "row" }, "text sent", el("span", { class: "v" }, fmt(u.tokens.text))) : null,
         u.evicted_tokens ? el("div", { class: "row" }, `window dropped ${fmt(u.evicted_units)} units`, el("span", { class: "v" }, `−${fmt(u.evicted_tokens)}`)) : null,
         u.previous_tokens ? el("div", { class: "row" }, "previous block", el("span", { class: "v" }, fmt(u.previous_tokens))) : null,
         u.over_context ? el("div", { class: "row" }, "⚠ over the context limit") : null);
@@ -306,7 +318,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     root.addEventListener("pointermove", (event) => {
       const px = event.clientX - root.getBoundingClientRect().left;
       if (px < left || px > left + plotW + 4 || !units.length) { hide(); return; }
-      show(Math.min(units.length - 1, Math.max(0, Math.round(((px - left) / plotW) * xMax) - 1)));
+      const second = ((px - left) / plotW) * xMax - 1;
+      let nearest = 0;
+      units.forEach((u, k) => { if (Math.abs(u.index - second) < Math.abs(units[nearest].index - second)) nearest = k; });
+      show(nearest);
     });
     root.addEventListener("pointerleave", hide);
     root.addEventListener("focus", () => units.length && show(index < 0 ? 0 : index));
@@ -323,15 +338,18 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     host.append(root, tip);
   }
   document.getElementById("cache-note").textContent =
-    st.window === "off" ? "The cache grows by one unit per second; nothing is evicted." :
+    st.window === "off" ? (textOnly ? "The cache grows by one unit per second with text; nothing is evicted." : "The cache grows by one unit per second; nothing is evicted.") :
     st.window === "basic" ? "When the cache passes the high watermark, the oldest units are dropped until it is at most the low watermark. The system prompt is kept." :
     `When there are more than ${st.max_units} units, the oldest are dropped; text they generated moves to a previous block of at most ${fmt(st.previous_max_tokens)} tokens.`;
   document.getElementById("cache-legend").append(
     el("span", { class: "key" }, swatch("var(--series-1)"), "cache length"),
-    ...(units.some((u) => u.speaking) ? [el("span", { class: "key" }, swatch("var(--series-7)"), "speaking (marks under the axis)")] : []));
+    ...(units.some((u) => u.speaking) ? [el("span", { class: "key" }, swatch("var(--series-7)"), "speaking (marks under the axis)")] : []),
+    ...(!textOnly && units.some((u) => u.tokens.text) ? [el("span", { class: "key" }, swatch("var(--series-3)"), "text sent (dots above the plot)")] : []));
 
   // Typical units.
-  const typical = [units.find((u, i) => i > 0 && !u.speaking) || units.find((u) => !u.speaking), units.find((u) => u.speaking)].filter(Boolean);
+  // A steady unit: not the first and, unless every unit has text, without text.
+  const plain = textOnly ? units : units.filter((u) => !u.tokens.text);
+  const typical = [plain.find((u, i) => i > 0 && !u.speaking) || plain.find((u) => !u.speaking), plain.find((u) => u.speaking)].filter(Boolean);
   const largest = Math.max(...typical.map((u) => u.unit_tokens));
   const rows = el("div", { class: "units" });
   for (const u of typical) {

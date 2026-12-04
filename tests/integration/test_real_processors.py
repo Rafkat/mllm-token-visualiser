@@ -193,6 +193,10 @@ def test_minicpmo45_duplex_stream_units() -> None:
     off = duplex_timeline(analyzer, seconds=600, speak=[(20, 40)])
     basic = duplex_timeline(analyzer, seconds=600, window="basic")
     with_voice = duplex_timeline(analyzer, seconds=2, ref_audio_seconds=5)
+    asked = duplex_timeline(
+        analyzer, seconds=3, text={1: "What is the person holding?"}
+    )
+    typed = duplex_timeline(analyzer, video=False, audio=False, text={4: "Hello"})
 
     assert off.system_tokens == 8
     assert {u.tokens["audio"] for u in off.units} == {10}
@@ -203,3 +207,5 @@ def test_minicpmo45_duplex_stream_units() -> None:
     assert 8_000 < basic.peak_tokens <= 8_000 + 79
     assert all(u.cache_tokens <= 8_000 for u in basic.units)
     assert with_voice.settings["system_parts"] == {"text": 10, "ref_audio": 50}
+    assert asked.units[1].tokens["text"] == 6 and asked.units[1].unit_tokens == 85
+    assert [(u.index, u.unit_tokens) for u in typed.units] == [(4, 4)]

@@ -4,7 +4,8 @@ MiniCPM-o 4.5's duplex mode (``model.as_duplex()``, ``MiniCPMODuplex`` in the
 model's ``modeling_minicpmo.py``) processes live input as one *unit* per
 second. ``streaming_prefill`` feeds ``<unit>``, each video frame as
 ``<image>`` + query embeddings + ``</image>`` (plus ``<slice>`` groups for HD
-slicing), and the second's audio embeddings. ``streaming_generate`` then
+slicing), the second's audio embeddings, and any text sent in that second
+(``text_list``, tokenized without markers). ``streaming_generate`` then
 either listens (feeds ``<|listen|>``) or speaks (up to
 ``max_new_speak_tokens_per_chunk`` tokens, the last being ``<|chunk_eos|>``),
 and feeds ``</unit>``. Every unit stays in the LLM's KV cache unless a
@@ -23,20 +24,22 @@ processor (frame slicing, streaming audio chunks) and simulates the window.
 ``simulate_duplex()`` is the window simulation alone. Whether the model
 speaks in a unit depends on the model's output, so it is an input here:
 ``speak`` lists the time ranges in which it speaks at the per-unit cap.
+``text`` maps seconds to text sent in them; a stream of text alone has a
+unit only in the seconds that have text, as the model skips empty seconds.
 """
 
 import csv
 import io
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 WINDOW_MODES = ("off", "basic", "context")
-UNIT_KINDS = ("image", "audio", "template", "generated")
+UNIT_KINDS = ("image", "audio", "text", "template", "generated")
 
 # MiniCPMODuplex defaults (modeling_minicpmo.py, _default_duplex_params).
 DEFAULT_SYSTEM_PROMPT = "Streaming Omni Conversation."
@@ -57,12 +60,15 @@ class UnitInput:
     """Tokens one unit adds before eviction, by kind (see ``UNIT_KINDS``).
 
     ``previous_tokens`` is the generated text the unit leaves in the
-    ``context`` window's previous block when it is dropped.
+    ``context`` window's previous block when it is dropped (only generated
+    text moves there, not text sent in). ``index`` is the unit's second;
+    ``None`` means its position in the stream.
     """
 
     tokens: dict[str, int]
     speaking: bool = False
     previous_tokens: int = 0
+    index: int | None = None
 
     @property
     def total(self) -> int:
@@ -123,8 +129,11 @@ class StreamTimeline:
         return next((u for u in self.units if u.over_context), None)
 
     def tokens_per_second(self, speaking: bool = False) -> int | None:
-        """Tokens of a steady-state unit (not the first), listening or speaking."""
-        for unit in self.units[1:] or self.units:
+        """Tokens of a steady-state unit (not the first, without text), listening
+        or speaking."""
+        units = self.units[1:] or self.units
+        plain = [u for u in units if not u.tokens.get("text")] or units
+        for unit in plain:
             if unit.speaking == speaking:
                 return unit.unit_tokens
         return None
@@ -258,7 +267,7 @@ def simulate_duplex(
         after = length()
         timeline.append(
             StreamUnit(
-                index=index,
+                index=index if unit.index is None else unit.index,
                 speaking=unit.speaking,
                 tokens=dict(unit.tokens),
                 unit_tokens=unit.total,
@@ -291,6 +300,21 @@ def parse_ranges(values: Sequence[str]) -> list[tuple[float, float]]:
     return ranges
 
 
+def parse_texts(values: Sequence[str]) -> dict[int, str]:
+    """Parse ``SECOND:TEXT`` values; text sent twice in a second is joined."""
+    texts: dict[int, str] = {}
+    for value in values:
+        second, separator, text = value.partition(":")
+        try:
+            index = math.floor(float(second))
+        except ValueError:
+            index = -1
+        if not separator or index < 0 or not text:
+            raise ValueError(f"invalid text {value!r}; use SECOND:TEXT")
+        texts[index] = texts.get(index, "") + text
+    return texts
+
+
 def duplex_timeline(
     model: Any,
     *,
@@ -310,6 +334,7 @@ def duplex_timeline(
     previous_max_tokens: int = CONTEXT_PREVIOUS_MAX_TOKENS,
     speak: Sequence[tuple[float, float]] = (),
     max_speak_tokens: int = MAX_SPEAK_TOKENS,
+    text: Mapping[int, str] | None = None,
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = True,
 ) -> StreamTimeline:
@@ -320,7 +345,10 @@ def duplex_timeline(
     audio file) or ``seconds`` of synthetic input with ``video`` frames of
     ``frame_size`` and/or ``audio``. Counts depend on durations and frame
     sizes, not content. ``ref_audio_seconds`` adds a reference voice to the
-    system prompt, as in the model card's duplex example.
+    system prompt, as in the model card's duplex example. ``text`` maps a
+    second to text sent in it (``streaming_prefill``'s ``text_list``); with
+    neither video nor audio the stream is text alone and, without
+    ``seconds``, lasts until the last text.
     """
     adapter = _minicpmo_adapter(model, trust_remote_code)
     processor, config = adapter.processor, adapter.config
@@ -328,16 +356,27 @@ def duplex_timeline(
 
     if media is not None:
         seconds, video, audio, frame_size = _probe_stream(Path(media), frame_size)
+    texts = dict(text or {})
+    if any(second < 0 for second in texts):
+        raise ValueError("text seconds must not be negative")
+    streamed = video or audio
+    if not (streamed or texts):
+        raise ValueError("the stream needs video frames, audio or text")
+    if seconds is None and texts and not streamed:
+        seconds = max(texts) + 1
     if seconds is None or seconds <= 0:
         raise ValueError("give a positive duration or a media file")
-    if not (video or audio):
-        raise ValueError("the stream needs video frames or audio")
     if frames_per_unit < 1 or max_slice_nums < 1:
         raise ValueError("frames_per_unit and max_slice_nums must be at least 1")
     if not 2 <= max_speak_tokens:
         raise ValueError("max_speak_tokens must be at least 2")
 
     count = math.ceil(seconds)
+    late = [second for second in texts if second >= count]
+    if late:
+        raise ValueError(
+            f"text at second {min(late)} is after the stream ends ({seconds:g} s)"
+        )
     system_tokens, system_parts = _system_tokens(
         processor, config, system_prompt, ref_audio_seconds
     )
@@ -350,13 +389,20 @@ def duplex_timeline(
     audio_tokens = _audio_chunk_tokens(processor, config, count) if audio else []
 
     units = []
+    text_tokens = {
+        second: len(tokenizer.encode(value, add_special_tokens=False))
+        for second, value in texts.items()
+    }
     for index in range(count):
+        if not streamed and index not in texts:
+            continue  # nothing to prefill: the model makes no unit
         speaking = any(low <= index < high for low, high in speak)
         units.append(
             UnitInput(
                 tokens={
                     "image": image_tokens,
                     "audio": audio_tokens[index] if audio else 0,
+                    "text": text_tokens.get(index, 0),
                     # <unit>, </unit>, and the image and slice markers.
                     "template": 2 + image_markers,
                     # Listening feeds <|listen|>; speaking feeds up to
@@ -367,6 +413,7 @@ def duplex_timeline(
                 # Speaking text after the first decoded token, without the
                 # <|chunk_eos|> terminator (special tokens are filtered).
                 previous_tokens=max_speak_tokens - 2 if speaking else 0,
+                index=index,
             )
         )
 
@@ -402,6 +449,7 @@ def duplex_timeline(
         "previous_max_tokens": previous_max_tokens,
         "speak": [list(r) for r in speak],
         "max_speak_tokens": max_speak_tokens,
+        "text": {str(second): texts[second] for second in sorted(texts)},
         "media": str(media) if media is not None else None,
     }
     return StreamTimeline(
@@ -431,6 +479,9 @@ ASSUMPTIONS = (
     "In the context window, a dropped speaking unit leaves max_speak_tokens - 2 "
     "text tokens in the previous block (an estimate: special tokens are "
     "filtered out of the generated tokens).",
+    "Text sent in a second is tokenized without special tokens and fed after "
+    "the audio, as streaming_prefill does with text_list. With text alone, "
+    "seconds without text have no unit.",
     "The stream has ceil(duration) units; the last second is padded.",
     "KV cache: per-token bytes of the Qwen3 decoder; the audio encoder's own "
     "streaming cache and the TTS cache are not included.",

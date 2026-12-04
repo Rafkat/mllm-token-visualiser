@@ -23,6 +23,8 @@ behaviour).
   with the model's sliding windows (`off`, `basic`, `context`), marks when
   the cache passes the context limit, and writes a table, JSON, CSV, or HTML
   timeline. In Python: `mllm_tokens.streaming.duplex_timeline()`.
+  `--text SECOND:TEXT` adds text sent in a second (the duplex
+  `text_list` input); with `--no-video --no-audio` the stream is text alone.
 
 ## [0.9.0] - 2026-12-02
 
