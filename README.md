@@ -439,9 +439,11 @@ Each step processes the whole conversation again, so long conversations with vid
 mllm-tokens stream --seconds 600 --speak 20-40          # 10 minutes of camera + microphone
 mllm-tokens stream --seconds 600 --window basic -o stream.html
 mllm-tokens stream --media examples/assets/video_sample.mp4 --window context
+mllm-tokens stream --seconds 60 --text "5:What is on the table?" --speak 6-12
+mllm-tokens stream --no-video --no-audio --text "0:Hi" --text "30:Tell me a story."
 ```
 
-Duplex mode processes one unit per second: `<unit>`, the second's frame (`<image>`, 64 query embeddings, `</image>`, plus `<slice>` groups with `--max-slice-nums`), the second's audio embeddings, the tokens the model generates, and `</unit>`. A listening unit generates `<|listen|>`; a speaking unit generates up to `max_new_speak_tokens_per_chunk` (20) tokens. Whether the model speaks depends on its output, so `--speak START-END` marks the seconds in which it speaks at that cap. The counts come from the model's processor (frame slicing, streaming audio chunks: 10 tokens per second) and follow `MiniCPMODuplex` in the model's `modeling_minicpmo.py`, including its sliding windows (`--window`):
+Duplex mode processes one unit per second: `<unit>`, the second's frame (`<image>`, 64 query embeddings, `</image>`, plus `<slice>` groups with `--max-slice-nums`), the second's audio embeddings, any text sent in that second (`--text SECOND:TEXT`, the duplex `text_list` input, tokenized without markers), the tokens the model generates, and `</unit>`. A listening unit generates `<|listen|>`; a speaking unit generates up to `max_new_speak_tokens_per_chunk` (20) tokens. Whether the model speaks depends on its output, so `--speak START-END` marks the seconds in which it speaks at that cap; without it the model listens throughout (the smallest growth). A stream of text alone (`--no-video --no-audio`) has a unit only in the seconds with text, as the model skips empty seconds; text sent in never moves to the `context` window's previous block, which keeps generated text only. The counts come from the model's processor (frame slicing, streaming audio chunks: 10 tokens per second) and follow `MiniCPMODuplex` in the model's `modeling_minicpmo.py`, including its sliding windows (`--window`):
 
 - `off`, the model's default: every unit stays in the cache.
 - `basic`: past 8,000 tokens (`--high`), the oldest units are dropped until the cache is at most 6,000 (`--low`). The system prompt is kept.

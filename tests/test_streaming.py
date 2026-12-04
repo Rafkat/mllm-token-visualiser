@@ -13,6 +13,7 @@ from mllm_tokens.streaming import (
     UnitInput,
     duplex_timeline,
     parse_ranges,
+    parse_texts,
     simulate_duplex,
 )
 
@@ -76,6 +77,13 @@ def test_context_limit_and_validation() -> None:
         simulate_duplex(8, [], window="sliding")
     with pytest.raises(ValueError, match="low watermark"):
         simulate_duplex(8, [], window="basic", high_tokens=10, low_tokens=20)
+
+
+def test_parse_texts() -> None:
+    assert parse_texts(["3:hi", "3.7: there", "10:a:b"]) == {3: "hi there", 10: "a:b"}
+    for bad in ("hi", "-1:x", "x:hi", "2:"):
+        with pytest.raises(ValueError, match="SECOND:TEXT"):
+            parse_texts([bad])
 
 
 def test_parse_ranges() -> None:
@@ -147,7 +155,13 @@ def test_duplex_units_from_the_processor() -> None:
     )
 
     first, speaking, last = timeline.units
-    assert first.tokens == {"image": 64, "audio": 10, "template": 4, "generated": 1}
+    assert first.tokens == {
+        "image": 64,
+        "audio": 10,
+        "text": 0,
+        "template": 4,
+        "generated": 1,
+    }
     assert first.unit_tokens == 79 and speaking.unit_tokens == 98
     assert speaking.speaking and not last.speaking
     assert timeline.settings["system_parts"]["ref_audio"] == 30
@@ -168,9 +182,50 @@ def test_duplex_slicing_and_audio_only() -> None:
     assert audio_only.units[0].tokens == {
         "image": 0,
         "audio": 10,
+        "text": 0,
         "template": 2,
         "generated": 1,
     }
+
+
+def test_text_is_added_to_its_second() -> None:
+    timeline = duplex_timeline(fake_adapter(), seconds=3, text={1: "What is this?"})
+
+    first, asked, last = timeline.units
+    assert asked.tokens["text"] == 4 and asked.unit_tokens == 79 + 4
+    assert first.tokens["text"] == last.tokens["text"] == 0
+    # The per-second rate is a unit without text.
+    assert timeline.tokens_per_second() == 79
+    assert timeline.settings["text"] == {"1": "What is this?"}
+
+
+def test_text_only_stream_has_units_only_where_there_is_text() -> None:
+    timeline = duplex_timeline(
+        fake_adapter(), video=False, audio=False, text={2: "Hi", 5: "Hello there"}
+    )
+
+    assert [u.index for u in timeline.units] == [2, 5]
+    assert timeline.units[0].tokens == {
+        "image": 0,
+        "audio": 0,
+        "text": 1,
+        "template": 2,
+        "generated": 1,
+    }
+    assert timeline.units[1].cache_tokens == timeline.system_tokens + 4 + 5
+    assert timeline.settings["seconds"] == 6
+
+
+def test_text_validation_and_context_window() -> None:
+    with pytest.raises(ValueError, match="after the stream ends"):
+        duplex_timeline(fake_adapter(), seconds=2, text={2: "late"})
+    with pytest.raises(ValueError, match="not be negative"):
+        duplex_timeline(fake_adapter(), seconds=2, text={-1: "x"})
+    # Text sent in does not move to the context window's previous block.
+    timeline = duplex_timeline(
+        fake_adapter(), seconds=4, window="context", max_units=2, text={0: "a b c"}
+    )
+    assert all(u.previous_tokens == 0 for u in timeline.units)
 
 
 def test_duplex_rejects_other_models_and_empty_streams() -> None:
@@ -180,7 +235,7 @@ def test_duplex_rejects_other_models_and_empty_streams() -> None:
         duplex_timeline(other, seconds=1)
     with pytest.raises(ValueError, match="positive duration"):
         duplex_timeline(fake_adapter())
-    with pytest.raises(ValueError, match="video frames or audio"):
+    with pytest.raises(ValueError, match="video frames, audio or text"):
         duplex_timeline(fake_adapter(), seconds=1, video=False, audio=False)
 
 
@@ -215,7 +270,7 @@ def test_cli_stream(monkeypatch) -> None:
 
     def fake(model, **options):
         calls.update(options, model=model)
-        return duplex_timeline(fake_adapter(), seconds=options["seconds"])
+        return duplex_timeline(fake_adapter(), seconds=options["seconds"] or 3)
 
     monkeypatch.setattr(streaming, "duplex_timeline", fake)
     runner = CliRunner()
@@ -223,11 +278,19 @@ def test_cli_stream(monkeypatch) -> None:
     result = runner.invoke(
         app, ["stream", "--seconds", "3", "--window", "basic", "--speak", "1-2"]
     )
+    first = dict(calls)
     bad = runner.invoke(app, ["stream", "--seconds", "3", "--speak", "2"])
     missing = runner.invoke(app, ["stream"])
+    text_only = runner.invoke(
+        app, ["stream", "--no-video", "--no-audio", "--text", "4:Hi there"]
+    )
+    bad_text = runner.invoke(app, ["stream", "--seconds", "3", "--text", "x"])
 
     assert result.exit_code == 0, result.output
-    assert calls["model"] == "openbmb/MiniCPM-o-4_5"
-    assert calls["window"] == "basic" and calls["speak"] == [(1.0, 2.0)]
+    assert first["model"] == "openbmb/MiniCPM-o-4_5"
+    assert first["window"] == "basic" and first["speak"] == [(1.0, 2.0)]
     assert "duplex streaming" in result.output
     assert bad.exit_code == 2 and missing.exit_code == 2
+    assert text_only.exit_code == 0, text_only.output
+    assert calls["text"] == {4: "Hi there"} and calls["seconds"] is None
+    assert bad_text.exit_code == 2

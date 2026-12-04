@@ -464,6 +464,13 @@ def stream(
             help="START-END seconds in which the model speaks; repeat for more.",
         ),
     ] = None,
+    text: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--text",
+            help="SECOND:TEXT sent to the model in that second; repeat for more.",
+        ),
+    ] = None,
     output_format: Annotated[
         TurnsFormat | None,
         typer.Option(
@@ -481,20 +488,23 @@ def stream(
     """Simulate MiniCPM-o 4.5's full-duplex streaming KV cache, second by second.
 
     Each second is one unit: its frame(s), its audio, and the tokens the
-    model generates (listening, or speaking in the --speak ranges). Shows
+    model generates (listening, or speaking in the --speak ranges), plus any
+    --text sent in it. Shows
     the cache over time with the chosen sliding window. Downloads and runs
     the model's processor code (trust remote code); no weights.
     """
-    from mllm_tokens.streaming import duplex_timeline, parse_ranges
+    from mllm_tokens.streaming import duplex_timeline, parse_ranges, parse_texts
     from mllm_tokens.sweep import parse_size
 
-    if media is None and not seconds:
-        raise typer.BadParameter("give --media or --seconds")
     try:
         size = parse_size(frame_size)
         ranges = parse_ranges(speak or [])
+        texts = parse_texts(text or [])
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
+    text_only = no_video and no_audio and texts
+    if media is None and not seconds and not text_only:
+        raise typer.BadParameter("give --media or --seconds")
     try:
         timeline = duplex_timeline(
             model,
@@ -511,6 +521,7 @@ def stream(
             low_tokens=low,
             max_units=max_units,
             speak=ranges,
+            text=texts,
             kv_cache_dtype=kv_dtype,
         )
     except ValueError as error:

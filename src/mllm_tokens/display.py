@@ -923,6 +923,8 @@ def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
         )
     if settings.get("audio"):
         inputs.append("audio")
+    if settings.get("text"):
+        inputs.append(f"text in {len(settings['text'])} second(s)")
     summary.add_row("Stream", f"{settings['seconds']:g} s: " + " + ".join(inputs))
     parts = settings.get("system_parts", {})
     system = f"{timeline.system_tokens:,} tokens"
@@ -980,12 +982,12 @@ def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
     units = timeline.units
     shown = _sample_units(units, rows)
     last = -1
-    for unit in units:
+    for position, unit in enumerate(units):
         if unit.index not in shown:
             continue
-        if last >= 0 and unit.index - last > 1:
+        if last >= 0 and position - last > 1:
             table.add_row("…", "", "", "", "", "", "", "")
-        last = unit.index
+        last = position
         notes = []
         if unit.evicted_units:
             notes.append(
@@ -1014,7 +1016,8 @@ def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
         Text("Units", style="bold"),
         table,
         Text(
-            "One unit per second: <unit>, the frame(s) and audio of that second, "
+            "One unit per second: <unit>, the frame(s), audio and text of that "
+            "second, "
             "the generated tokens (<|listen|>, or speech up to the per-unit "
             "cap), and </unit>. Cache is the LLM KV cache length after the "
             "sliding window.",
