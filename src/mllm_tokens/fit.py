@@ -227,6 +227,8 @@ def fit(
         settings["size"] = list(size)
     if modality == "video":
         settings |= {"video_size": list(video_size), "fps": fps}
+    if options:
+        settings["options"] = dict(options)
 
     results = []
     with tempfile.TemporaryDirectory(prefix="mllm-tokens-fit-") as tmp:

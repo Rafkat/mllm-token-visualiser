@@ -1,5 +1,6 @@
 from typing import Any
 
+from mllm_tokens.adapters.base import _has_video
 from mllm_tokens.adapters.qwen_adapter import QwenAdapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenReport
@@ -73,14 +74,10 @@ class Qwen3OmniAdapter(QwenAdapter):
         # Talker-generation memory is not part of the input-context estimate.
         return self.config.thinker_config.text_config
 
-    @staticmethod
-    def _video_sampling_kwargs(messages: list[dict[str, Any]]) -> dict[str, Any]:
-        has_video = any(
-            isinstance(item, dict) and item.get("type") == "video"
-            for message in messages
-            for item in message.get("content", [])
-        )
-        if not has_video:
+    def _video_sampling_kwargs(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        if not _has_video(messages):
             return {}
-
-        return {"processor_kwargs": {"do_sample_frames": True, "fps": VIDEO_SAMPLE_FPS}}
+        # The processor alone keeps every source frame; sample as the model
+        # card does (2 fps) unless num_frames or video_fps is given.
+        sampling = self._video_processor_kwargs(messages) or {"fps": VIDEO_SAMPLE_FPS}
+        return {"processor_kwargs": {"do_sample_frames": True, **sampling}}

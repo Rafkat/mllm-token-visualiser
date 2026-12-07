@@ -374,3 +374,41 @@ def test_minicpmo45_duplex_stream_units() -> None:
     assert with_voice.settings["system_parts"] == {"text": 10, "ref_audio": 50}
     assert asked.units[1].tokens["text"] == 6 and asked.units[1].unit_tokens == 85
     assert [(u.index, u.unit_tokens) for u in typed.units] == [(4, 4)]
+
+
+VIDEO_MODELS = [
+    ("Qwen/Qwen3-VL-8B-Instruct", False),
+    ("Qwen/Qwen3.5-9B", False),
+    ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False),
+    ("google/gemma-4-e4b-it", False),
+    ("google/gemma-4-12B-it", False),
+    ("openbmb/MiniCPM-o-4_5", True),
+    ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", True),
+    ("LiquidAI/LFM3-Omni-2B", True),
+    ("tencent/WeMM-Video-2B", True),
+]
+
+
+@pytest.mark.parametrize(("model_id", "remote_code"), VIDEO_MODELS)
+def test_video_sampling_options(model_id, remote_code) -> None:
+    if remote_code and os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+
+    def frames(**options):
+        analyzer = Analyzer.from_pretrained(
+            model_id, trust_remote_code=remote_code, options=options
+        )
+        report = analyzer.analyze([Message.user(VIDEO, Text("Describe."))])
+        assert sum(span.tokens for span in report.spans) == report.total_tokens
+        (detail,) = report.media
+        return detail.properties["frames_sampled"], report.video_tokens
+
+    default = frames()
+    sixteen = frames(num_frames=16)
+    assert sixteen[0] == 16
+    assert sixteen[1] != default[1]
+    if not model_id.startswith("google/gemma-4"):
+        # 1 fps over the 25 s sample: 25 frames; processors that pair frames
+        # round to an even count, up (Qwen3-VL: 26) or down (Qwen3-Omni,
+        # WeMM-Video: 24).
+        assert frames(video_fps=1)[0] in (24, 25, 26)

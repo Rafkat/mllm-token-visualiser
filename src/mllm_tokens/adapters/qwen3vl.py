@@ -4,6 +4,11 @@ from mllm_tokens.report import TokenReport
 
 
 class Qwen3VLAdapter(QwenAdapter):
+    def _video_processor_kwargs(self, messages):
+        # The video processor's default fps=2 excludes num_frames: clear it.
+        kwargs = super()._video_processor_kwargs(messages)
+        return {**kwargs, "fps": None} if "num_frames" in kwargs else kwargs
+
     def analyze(
         self,
         messages: list[Message],
@@ -21,6 +26,7 @@ class Qwen3VLAdapter(QwenAdapter):
             add_generation_prompt=add_generation_prompt,
             return_dict=True,
             return_tensors="pt",
+            **self._video_template_kwargs(normalized_messages),
         )
 
         segments = self._sort_segments(

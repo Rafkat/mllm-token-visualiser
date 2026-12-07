@@ -22,7 +22,10 @@ MAX_NUM_FRAMES = 64
 class MiniCPMo45Adapter(ModelAdapter):
     # max_slice_nums: as model.chat(max_slice_nums=...), for every image and
     # video frame; without it, the defaults below apply.
-    OPTIONS = ("max_slice_nums",)
+    # num_frames / video_fps replace minicpmo-utils' sampling (1 fps, at most
+    # 64 frames): an exact count spread over the video, or another rate with
+    # the same 64-frame cap.
+    OPTIONS = ("max_slice_nums", "num_frames", "video_fps")
 
     ASSUMPTIONS = (
         "Images in a chat without video use the processor's default "
@@ -108,7 +111,7 @@ class MiniCPMo45Adapter(ModelAdapter):
             messages=messages,
             media_masks=self._bound_masks(input_ids, bounded),
             media_properties=self._bound_properties(
-                visual_sources, frame_times, max_slice_nums
+                visual_sources, frame_times, max_slice_nums, self._video_sampling()
             ),
             add_generation_prompt=add_generation_prompt,
         )
@@ -166,7 +169,10 @@ class MiniCPMo45Adapter(ModelAdapter):
                     if not Path(c["video"]).is_file():
                         raise FileNotFoundError(f"Video not found: {c['video']}")
 
-                    video_segments, times = self.load_video_frames(c["video"])
+                    num_frames, fps = self._video_sampling()
+                    video_segments, times = self.load_video_frames(
+                        c["video"], num_frames=num_frames, fps=fps
+                    )
                     frame_times[(message_index, content_index)] = times
                     cur_msgs.append("<image>./</image>" * len(video_segments))
                     images.extend(video_segments)
@@ -227,6 +233,7 @@ class MiniCPMo45Adapter(ModelAdapter):
         visual_sources: list[MediaSource],
         frame_times: dict[tuple[int, int], list[float]] | None = None,
         max_slice_nums: int = 1,
+        sampling: tuple[int | None, float | None] = (None, None),
     ) -> dict[tuple[int, int], dict[str, Any]]:
         """``slices`` counts an image's encoded pieces: the source image and,
         when it is sliced, each slice."""
@@ -243,10 +250,14 @@ class MiniCPMo45Adapter(ModelAdapter):
 
             item: dict[str, Any] = {"frames_sampled": count}
             times = (frame_times or {}).get(key)
-            if times and times != [float(i) for i in range(len(times))]:
+            num_frames, fps = sampling
+            rate = fps or VIDEO_SAMPLE_FPS
+            if num_frames is not None:
+                item["frame_sampling"] = f"uniform, num_frames={num_frames}"
+            elif times and times != [i / rate for i in range(len(times))]:
                 item["frame_sampling"] = f"uniform, at most {MAX_NUM_FRAMES} frames"
             else:
-                item["sample_fps"] = VIDEO_SAMPLE_FPS
+                item["sample_fps"] = rate
             if times:
                 item["last_frame_seconds"] = times[-1]
             properties[key] = item
@@ -261,6 +272,8 @@ class MiniCPMo45Adapter(ModelAdapter):
         video_path: str | Path,
         *,
         max_frames: int = MAX_NUM_FRAMES,
+        num_frames: int | None = None,
+        fps: float | None = None,
     ) -> tuple[list[PImage.Image], list[float]]:
         """Decode the frames minicpmo-utils samples; return them and their times.
 
@@ -280,9 +293,11 @@ class MiniCPMo45Adapter(ModelAdapter):
         if not rate or total <= 0:
             raise ValueError(f"Cannot read frame rate or frame count: {path}")
 
-        fps = float(rate)
-        times = video_frame_times(total / fps, max_frames)
-        indices = [min(int(t * fps), total - 1) for t in times]
+        source_fps = float(rate)
+        times = video_frame_times(
+            total / source_fps, max_frames, num_frames=num_frames, fps=fps
+        )
+        indices = [min(int(t * source_fps), total - 1) for t in times]
         wanted = set(indices)
 
         decoded: dict[int, PImage.Image] = {}
@@ -338,9 +353,28 @@ def uniform_sample(values: list, count: int) -> list:
     return [values[int(position)] for position in positions]
 
 
-def video_frame_times(duration: float, max_frames: int = MAX_NUM_FRAMES) -> list[float]:
-    """Timestamps (seconds) minicpmo-utils samples from a video of ``duration``."""
+def video_frame_times(
+    duration: float,
+    max_frames: int = MAX_NUM_FRAMES,
+    *,
+    num_frames: int | None = None,
+    fps: float | None = None,
+) -> list[float]:
+    """Timestamps (seconds) minicpmo-utils samples from a video of ``duration``.
+
+    By default one frame per started second, or ``max_frames`` spread over a
+    0.1 s grid when that is more. ``fps`` changes the rate (same cap);
+    ``num_frames`` spreads exactly that many over the grid (at most one per
+    0.1 s), with no cap.
+    """
+    grid = [round(i * 0.1, 1) for i in range(max(1, int(duration / 0.1)))]
+    if num_frames is not None:
+        return uniform_sample(grid, num_frames)
+    if fps is not None:
+        count = math.ceil(duration * fps)
+        if count > max_frames:
+            return uniform_sample(grid, max_frames)
+        return [i / fps for i in range(count)]
     if duration > max_frames:
-        grid = [round(i * 0.1, 1) for i in range(int(duration / 0.1))]
         return uniform_sample(grid, max_frames)
     return [float(i) for i in range(math.ceil(duration))]

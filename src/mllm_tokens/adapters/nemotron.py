@@ -7,7 +7,7 @@ import av
 import numpy as np
 import torch
 
-from mllm_tokens.adapters.base import ModelAdapter
+from mllm_tokens.adapters.base import VIDEO_SAMPLING_OPTIONS, ModelAdapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenReport
 
@@ -16,6 +16,9 @@ VIDEO_MAX_FRAMES = 256
 
 
 class NemotronAdapter(ModelAdapter):
+    # The adapter samples frames (2 fps, at most 256): num_frames spreads an
+    # exact count over the video, video_fps changes the rate (same cap).
+    OPTIONS = VIDEO_SAMPLING_OPTIONS
     ASSUMPTIONS = (
         f"Videos are sampled with PyAV at {VIDEO_SAMPLE_FPS:g} fps, up to "
         f"{VIDEO_MAX_FRAMES} frames; only one video per request is supported.",
@@ -290,6 +293,10 @@ class NemotronAdapter(ModelAdapter):
                 "sample_fps": video_metadata.fps,
                 "max_frames": VIDEO_MAX_FRAMES,
             }
+            num_frames, _ = self._video_sampling()
+            if num_frames is not None:
+                video_properties["num_frames"] = num_frames
+                del video_properties["max_frames"]
             rate = getattr(self.config, "video_pruning_rate", None)
             if video_tokens and frames and isinstance(rate, (int, float)):
                 video_properties["evs_pruning_rate"] = rate
@@ -371,11 +378,17 @@ class NemotronAdapter(ModelAdapter):
         *,
         fps: float = VIDEO_SAMPLE_FPS,
         max_frames: int | None = VIDEO_MAX_FRAMES,
+        num_frames: int | None = None,
     ) -> tuple[np.ndarray, SimpleNamespace]:
+        """Sample frames at ``fps`` (at most ``max_frames``), or exactly
+        ``num_frames`` spread evenly over the video."""
         video_path = Path(video_path)
 
         if not video_path.is_file():
             raise FileNotFoundError(f"Video not found: {video_path}")
+
+        if num_frames is not None:
+            return NemotronAdapter._load_video_frames(video_path, num_frames)
 
         if fps <= 0:
             raise ValueError("fps must be greater than zero")
@@ -424,6 +437,42 @@ class NemotronAdapter(ModelAdapter):
             total_num_frames=total_frames,
         )
 
+        return video.transpose((0, 3, 1, 2)), metadata
+
+    @staticmethod
+    def _load_video_frames(
+        video_path: Path, num_frames: int
+    ) -> tuple[np.ndarray, SimpleNamespace]:
+        """Exactly ``num_frames`` frames at evenly spaced indices (repeated when
+        the video has fewer); only those frames are decoded."""
+        with av.open(str(video_path)) as container:
+            stream = container.streams.video[0]
+            source_fps = float(stream.average_rate or stream.base_rate or 0)
+            total = int(stream.frames or 0) or sum(
+                1 for packet in container.demux(stream) if packet.size
+            )
+        if total <= 0 or source_fps <= 0:
+            raise RuntimeError(f"Cannot read frame rate or count: {video_path}")
+        indices = [int(i) for i in np.linspace(0, total - 1, num_frames).round()]
+        wanted = set(indices)
+        decoded: dict[int, np.ndarray] = {}
+        with av.open(str(video_path)) as container:
+            for index, frame in enumerate(container.decode(video=0)):
+                if index in wanted:
+                    decoded[index] = frame.to_ndarray(format="rgb24")
+                if index >= indices[-1]:
+                    break
+        indices = [i for i in indices if i in decoded]
+        if not indices:
+            raise RuntimeError(f"No frames extracted from video: {video_path}")
+        video = np.stack([decoded[i] for i in indices], axis=0)
+        # Timestamps are j / fps: the rate that spreads the frames over the video.
+        metadata = SimpleNamespace(
+            fps=len(indices) * source_fps / total,
+            source_fps=source_fps,
+            frames_indices=indices,
+            total_num_frames=total,
+        )
         return video.transpose((0, 3, 1, 2)), metadata
 
     def _prepare_processor_inputs(
@@ -510,7 +559,12 @@ class NemotronAdapter(ModelAdapter):
                             "Video content does not contain the 'video' field"
                         )
 
-                    video, video_metadata = self.load_video(video_path)
+                    num_frames, fps = self._video_sampling()
+                    video, video_metadata = self.load_video(
+                        video_path,
+                        fps=fps or VIDEO_SAMPLE_FPS,
+                        num_frames=num_frames,
+                    )
 
                     content_parts.append(video_token)
 
