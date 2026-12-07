@@ -450,7 +450,35 @@ Positions are message indices, so when some conversations start with a system pr
 
 ### Prefix cache across conversations
 
-Servers with automatic prefix caching (vLLM, SGLang) reuse the KV cache of an earlier request that starts with the same tokens, such as a shared system prompt or the same image. The report shows, for each conversation in order, the longest prefix it shares with any earlier conversation (`shared_prefix_tokens`, the "Reused prefix" column), the total reused and prefilled, and the prefix common to all conversations. Placeholder token IDs are the same for every image, so media positions are keyed by the file's content hash (as vLLM hashes multimodal inputs): a byte-identical copy of an image matches, a different image does not. `--block-size 16` rounds each reuse down to whole blocks, as vLLM caches in blocks of 16 tokens by default. In Python: `stats.prefix_sharing` (a `PrefixSharing`) and `analyze_conversations(..., block_size=16)`.
+Servers with automatic prefix caching (vLLM, SGLang) keep the KV cache of earlier requests. When a new prompt starts with exactly the same tokens as an earlier one, the server reuses those cached positions and prefills only the rest. Given a set of conversations, the report estimates how many tokens of each one such a server would not prefill again.
+
+How it is calculated:
+
+1. **Each conversation becomes one prompt**, as `analyze` builds it, and its token IDs are the cache keys. Every image is the same placeholder ID repeated, so raw IDs would make any two images of one size look identical. Media positions are therefore keyed by the file's content hash (SHA-256) and the position inside the item, as vLLM hashes multimodal inputs: a byte-identical copy of an image matches, under any file name; a different image differs from its first token.
+2. **The conversations are sent one after another**, in the order given. Each one reuses its longest common prefix with *any* earlier conversation: tokens are compared from the start, and reuse stops at the first difference. Everything after that difference is prefilled again, even text that is identical further on. The first conversation reuses nothing.
+3. **`--block-size N`** rounds each reuse down to whole blocks of N tokens, as vLLM reuses only complete blocks (16 tokens by default).
+4. **Totals**: reused is the sum over conversations ("Reused prefix" column, `shared_prefix_tokens`); prefilled is the total minus reused; the common prefix is what every conversation starts with, such as a shared system prompt.
+
+Example with Qwen3-VL-8B (processor and config files only, transformers 5.26.0). Four conversations share the system prompt "You are a helpful assistant."; `photo-copy.jpg` is a byte-identical copy of `examples/assets/image_sample.jpg` and `other.jpg` is a mirrored version of it (same size, different pixels). Each prompt is 219 tokens: 15 before the image, 192 image tokens, then the question and the generation prompt. `prefix-demo.jsonl` has one line per conversation in the format above, for example:
+
+```json
+{"id": "photo-copy", "messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": [{"type": "image", "path": "photo-copy.jpg"}, {"type": "text", "text": "What is in this picture?"}]}]}
+```
+
+```bash
+mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct prefix-demo.jsonl
+mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct prefix-demo.jsonl --block-size 16
+```
+
+| # | Conversation | Image | Question | Reused | Reused, 16-token blocks | Why |
+|---|---|---|---|---|---|---|
+| 1 | `photo` | `image_sample.jpg` | "What is in this picture?" | 0 | 0 | nothing cached yet |
+| 2 | `photo-copy` | `photo-copy.jpg` | same | 219 | 208 | the whole prompt matches #1: same text, same image content |
+| 3 | `other-image` | `other.jpg` | same | 15 | 0 | matches up to the first image token; the question after the image is prefilled again |
+| 4 | `photo-new-question` | `image_sample.jpg` | "How many objects are there?" | 208 | 208 | matches #1 up to the end of the image; only the question and what follows are prefilled |
+| | **Total** | | | **442 of 876 (50.5%)** | **416 (47.5%)** | common prefix: 15 tokens |
+
+Putting what conversations share first (system prompt, reference images, few-shot examples) and what varies last is what makes reuse possible; a different image early in the prompt stops it there. In Python: `stats.prefix_sharing` (a `PrefixSharing`: `shared_tokens`, `prefilled_tokens`, `common_tokens`, `share`), `stats.conversations[i].shared_prefix_tokens`, and `analyze_conversations(..., block_size=16)`.
 
 Checked on all five model families: with the same system prompt and question, a copy of the image reuses the whole prompt, and a different image stops reuse at the first image token (position 15 to 18, depending on the model).
 
