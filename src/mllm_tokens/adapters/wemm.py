@@ -41,6 +41,7 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
             add_generation_prompt=add_generation_prompt,
             return_dict=True,
             return_tensors="pt",
+            **self._video_processor_kwargs(normalized_messages),
         )
 
         input_ids = inputs["input_ids"]

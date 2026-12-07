@@ -38,6 +38,16 @@ behaviour).
   the pixels of the whole video), a note says so, with the tokens per frame.
 - `Analyzer.kv_cache_bytes(tokens)`: the KV-cache estimate for any context
   length, with the model's layer layout.
+- `--num-frames N` and `--video-fps F` (`analyze`, `compare`, `conversations`,
+  `turns`, `sweep`, `fit`; `options={"num_frames": N}` or `{"video_fps": F}`
+  in Python) replace a model's default video sampling. Each adapter passes
+  them the way its processor takes them, checked on the real processors:
+  Gemma 4 takes only a frame count (its fixed 32 frames override a rate);
+  Qwen3-VL, Qwen3.5, and Qwen4 clear the default 2 fps for a frame count;
+  Qwen3-Omni samples only when asked; MiniCPM-o and Nemotron, whose frames
+  the adapter samples, spread an exact count over the video or change the
+  rate (with their 64- and 256-frame caps). The report warns that the model
+  may not have been trained with the chosen sampling.
 
 ### Fixed
 

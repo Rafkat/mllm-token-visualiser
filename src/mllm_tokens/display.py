@@ -1239,7 +1239,7 @@ def render_fit(report: Any) -> RenderableType:
             "exact analysis of a synthetic input."
             + (
                 " Frames: what the model's processor samples from the video "
-                "(its default sampling), and the seconds between them; "
+                f"({_sampling(settings)}), and the seconds between them; "
                 "Tokens/frame: video tokens per sampled frame."
                 if video
                 else ""
@@ -1247,6 +1247,15 @@ def render_fit(report: Any) -> RenderableType:
             style="dim",
         ),
     )
+
+
+def _sampling(settings: dict[str, Any]) -> str:
+    options = settings.get("options") or {}
+    if options.get("num_frames"):
+        return f"--num-frames {options['num_frames']}"
+    if options.get("video_fps"):
+        return f"--video-fps {options['video_fps']:g}"
+    return "its default sampling"
 
 
 def _frames_cell(probe: Any) -> str:

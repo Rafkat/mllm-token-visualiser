@@ -1,7 +1,11 @@
 from abc import ABC
 from typing import Any
 
-from mllm_tokens.adapters.base import MediaModality, ModelAdapter
+from mllm_tokens.adapters.base import (
+    VIDEO_SAMPLING_OPTIONS,
+    MediaModality,
+    ModelAdapter,
+)
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenSegment
 
@@ -13,6 +17,7 @@ QWEN_PLACEHOLDERS = {
 
 
 class QwenAdapter(ModelAdapter, ABC):
+    OPTIONS = VIDEO_SAMPLING_OPTIONS
     ASSUMPTIONS = (
         "Images and videos are resized and sampled by the processor's default "
         "configuration (see media[].properties for the resulting grid).",

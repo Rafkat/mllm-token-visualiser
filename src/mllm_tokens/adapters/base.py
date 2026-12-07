@@ -24,6 +24,12 @@ class MediaSource:
     modality: MediaModality
 
 
+# Video sampling options: an exact frame count, or frames per second. They
+# replace the model's default sampling, so adapters accept them only where
+# the processor (or the adapter's own sampler) does.
+VIDEO_SAMPLING_OPTIONS = ("num_frames", "video_fps")
+
+
 class ModelAdapter(ABC):
     # Processing options this adapter accepts (see ``Analyzer.from_pretrained``).
     OPTIONS: tuple[str, ...] = ()
@@ -52,6 +58,32 @@ class ModelAdapter(ABC):
         given = dict(options or {})
         self.options = {k: v for k, v in given.items() if k in self.OPTIONS}
         self.ignored_options = tuple(sorted(k for k in given if k not in self.OPTIONS))
+        self._video_sampling()  # fail early on invalid values
+
+    def _video_sampling(self) -> tuple[int | None, float | None]:
+        """The ``num_frames`` and ``video_fps`` options; at most one is set."""
+        num_frames = self.options.get("num_frames")
+        fps = self.options.get("video_fps")
+        if num_frames is not None and fps is not None:
+            raise ValueError("Give num_frames or video_fps, not both.")
+        if num_frames is not None:
+            if int(num_frames) != num_frames or int(num_frames) < 1:
+                raise ValueError("num_frames must be a whole number of at least 1")
+            num_frames = int(num_frames)
+        if fps is not None:
+            if float(fps) <= 0:
+                raise ValueError("video_fps must be greater than zero")
+            fps = float(fps)
+        return num_frames, fps
+
+    def _video_processor_kwargs(self, messages: Sequence[Any]) -> dict[str, Any]:
+        """Processor keyword arguments for the video sampling options, when the
+        messages contain video. Adapters whose processor takes these names
+        directly use this as is."""
+        num_frames, fps = self._video_sampling()
+        if (num_frames is None and fps is None) or not _has_video(messages):
+            return {}
+        return {"num_frames": num_frames} if num_frames is not None else {"fps": fps}
 
     @abstractmethod
     def analyze(
@@ -578,3 +610,19 @@ def _active_ids(input_ids: Any, attention_mask: Any) -> tuple[int, ...]:
         return tuple(int(value) for value in input_ids[0][active].tolist())
     except (AttributeError, IndexError, TypeError):
         return ()
+
+
+def _has_video(messages: Sequence[Any]) -> bool:
+    """Whether ``messages`` (``Message`` objects or chat dicts) contain video."""
+    for message in messages:
+        content = (
+            message.get("content", [])
+            if isinstance(message, dict)
+            else (message.content)
+        )
+        for item in content if isinstance(content, list | tuple) else ():
+            if isinstance(item, Video) or (
+                isinstance(item, dict) and item.get("type") == "video"
+            ):
+                return True
+    return False

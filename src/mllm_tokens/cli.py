@@ -124,6 +124,23 @@ RemoteCodeOpt = Annotated[
         help="Allow processors that run code from the model repository.",
     ),
 ]
+NumFramesOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--num-frames",
+        min=1,
+        help="Video: sample exactly N frames instead of the model's default.",
+    ),
+]
+VideoFpsOpt = Annotated[
+    float | None,
+    typer.Option(
+        "--video-fps",
+        min=0.001,
+        help="Video: sample N frames per second instead of the model's default "
+        "(not Gemma 4).",
+    ),
+]
 MaxSlicesOpt = Annotated[
     int | None,
     typer.Option(
@@ -167,6 +184,8 @@ def analyze(
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
     max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
     show_template: Annotated[
@@ -188,7 +207,7 @@ def analyze(
         trust_remote_code,
         kv_dtype,
         generation_prompt,
-        _options(max_slice_nums),
+        _options(max_slice_nums, num_frames, video_fps),
     )
     fmt = output_format or _format_from_suffix(output) or AnalyzeFormat.table
 
@@ -221,6 +240,8 @@ def compare(
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
     max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -242,7 +263,7 @@ def compare(
                 trust_remote_code,
                 kv_dtype,
                 generation_prompt,
-                _options(max_slice_nums),
+                _options(max_slice_nums, num_frames, video_fps),
             )
         except Exception as error:  # noqa: BLE001 - shown per model, run continues
             results.append((model, f"{type(error).__name__}: {error}"))
@@ -301,6 +322,8 @@ def conversations(
     ] = 1,
     trust_remote_code: RemoteCodeOpt = False,
     max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -320,7 +343,9 @@ def conversations(
         raise typer.BadParameter(str(error)) from None
 
     analyzer = Analyzer.from_pretrained(
-        model, trust_remote_code=trust_remote_code, **_load_options(max_slice_nums)
+        model,
+        trust_remote_code=trust_remote_code,
+        **_load_options(max_slice_nums, num_frames, video_fps),
     )
     total = len(items)
     done = 0
@@ -386,6 +411,8 @@ def turns(
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
     max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how the context and KV cache grow message by message.
@@ -399,7 +426,9 @@ def turns(
 
     messages = build_messages(content, system, messages_file)
     analyzer = Analyzer.from_pretrained(
-        model, trust_remote_code=trust_remote_code, **_load_options(max_slice_nums)
+        model,
+        trust_remote_code=trust_remote_code,
+        **_load_options(max_slice_nums, num_frames, video_fps),
     )
     count = len(step_indices(messages))
     done = 0
@@ -635,6 +664,8 @@ def sweep(
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
     max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how tokens grow with image size or video/audio duration.
@@ -675,7 +706,7 @@ def sweep(
         fps=fps,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums),
+        options=_options(max_slice_nums, num_frames, video_fps),
         trust_remote_code=trust_remote_code,
         on_point=progress,
     )
@@ -767,6 +798,8 @@ def fit(
     output: OutputOpt = None,
     trust_remote_code: RemoteCodeOpt = False,
     max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Find the most images, or seconds of video or audio, that fit.
@@ -810,7 +843,7 @@ def fit(
         max_amount=max_amount,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums),
+        options=_options(max_slice_nums, num_frames, video_fps),
         trust_remote_code=trust_remote_code,
         on_probe=progress,
     )
@@ -1157,14 +1190,26 @@ def _rows_csv(rows: list[dict]) -> str:
     return buffer.getvalue()
 
 
-def _options(max_slice_nums: int | None) -> dict[str, Any] | None:
+def _options(
+    max_slice_nums: int | None = None,
+    num_frames: int | None = None,
+    video_fps: float | None = None,
+) -> dict[str, Any] | None:
     """Adapter options from the CLI flags (see Analyzer.from_pretrained)."""
-    return {"max_slice_nums": max_slice_nums} if max_slice_nums else None
+    if num_frames is not None and video_fps is not None:
+        raise typer.BadParameter("give --num-frames or --video-fps, not both")
+    given = {
+        "max_slice_nums": max_slice_nums,
+        "num_frames": num_frames,
+        "video_fps": video_fps,
+    }
+    options = {name: value for name, value in given.items() if value is not None}
+    return options or None
 
 
-def _load_options(max_slice_nums: int | None) -> dict[str, Any]:
+def _load_options(*flags: Any) -> dict[str, Any]:
     """Keyword arguments for Analyzer.from_pretrained, only when set."""
-    options = _options(max_slice_nums)
+    options = _options(*flags)
     return {"options": options} if options else {}
 
 

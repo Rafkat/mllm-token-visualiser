@@ -20,6 +20,9 @@ GEMMA_PLACEHOLDERS = {
 
 
 class Gemma4Adapter(ModelAdapter):
+    # The video processor's fixed num_frames=32 overrides fps, so only an
+    # exact frame count can be set.
+    OPTIONS = ("num_frames",)
     # Gemma4Processor returns one position row per 16 px patch, pooled into
     # soft tokens by the model (pooling_kernel_size**2 patches per token).
     POSITIONS_ARE_POOLED = False
@@ -66,6 +69,7 @@ class Gemma4Adapter(ModelAdapter):
             add_generation_prompt=add_generation_prompt,
             return_dict=True,
             return_tensors="pt",
+            **self._video_processor_kwargs(normalized_messages),
         )
 
         input_ids = inputs["input_ids"]

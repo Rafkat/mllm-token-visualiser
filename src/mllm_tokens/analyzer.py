@@ -139,6 +139,14 @@ def _with_options(report: TokenReport, adapter: Any) -> TokenReport:
     if options:
         metadata["options"] = dict(options)
     warnings = tuple(report.warnings)
+    sampling = {k: v for k, v in options.items() if k in ("num_frames", "video_fps")}
+    if sampling and report.video_tokens:
+        setting = ", ".join(f"{k}={v}" for k, v in sampling.items())
+        warnings += (
+            f"Video sampled with {setting} instead of the model's default "
+            "sampling: the counts are exact for this input, but the model may "
+            "not have been trained on it.",
+        )
     if ignored:
         warnings += (
             f"Option(s) {', '.join(ignored)} do not apply to "
