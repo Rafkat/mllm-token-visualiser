@@ -67,6 +67,10 @@ behaviour).
   adapter passes its real-processor tests on 5.26.0. Counts follow the
   installed processor: Qwen3-VL and Qwen3.5 prompts are 2 tokens shorter than
   on 5.14.1 (chat template), and media counts are unchanged.
+- The README is now a short overview; each use has its own page under
+  `docs/` (installation, analyse and compare, supported models and video
+  sampling, KV cache, sweep, fit, conversations, turns, streaming, Python
+  API, development), linked from a table of commands.
 
 ## [0.10.0] - 2026-12-04
 

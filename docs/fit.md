@@ -1,0 +1,92 @@
+# What fits (`fit`)
+
+[Documentation index](README.md) · [Project README](../README.md)
+
+The largest input that fits a model's context or a KV-cache memory budget.
+
+`mllm-tokens fit` works backwards from `sweep`: it finds the most images of one size in one prompt, or the most seconds of video or audio, that fit a budget.
+
+```bash
+mllm-tokens fit image -m Qwen/Qwen3-Omni-30B-A3B-Instruct --reserve 1024     # images of 1280×720 within the context
+mllm-tokens fit video -m google/gemma-4-e4b-it -m Qwen/Qwen3-VL-8B-Instruct --memory 1GiB
+mllm-tokens fit audio -m openbmb/MiniCPM-o-4_5 --trust-remote-code --memory 1GiB -f json
+```
+
+The budget is the smallest of the model's context length (or `--context`) and the most tokens whose KV cache fits in `--memory` (for example `8GiB` or `500MB`), minus `--reserve` tokens kept free for the answer. The memory limit follows the model's layer layout (`Analyzer.kv_cache_bytes(tokens)`): sliding-window layers stop growing at their window, so Gemma 4 and LFM3-Omni hold more tokens per GiB in a long prompt than in a short one. Every count is an exact analysis of a synthetic input (`--size`, `--video-size`, and `--fps` set its shape; the synthetic video is 4 fps by default, above the sampling rate of the supported models). Images grow linearly, so a guess from one and two images is checked at the guess and one more; durations double from 1 s and are then bisected to the second. Inputs too short for a processor are skipped (Gemma 4 needs at least 32 video frames). A `+` means the search limit (`--max`: 1,024 images or 3,600 s) still fits. In Python: `mllm_tokens.fit.fit(["Qwen/Qwen3-VL-8B-Instruct"], "video", memory_bytes=2**30)`.
+
+The search assumes the prompt does not shrink as the input grows.
+
+## Video that "fits" is not always video the model sees
+
+For video, the table shows the frames the model's processor samples at the longest length that fits, the seconds between them, and the video tokens per frame. These matter because a model's processor decides how much of a video it takes, and many take a bounded amount whatever the length. A long video then fits in little memory only because most of it is skipped or shrunk. The output says so in a note:
+
+```text
+ⓘ google/gemma-4-e4b-it: the input stops growing by 8 s (the shortest length tried that reaches it): the model
+  takes 32 frames at any longer length, so the rest is skipped, not held in memory. At 3,600 s that is one frame every 112 s.
+ⓘ Qwen/Qwen3.5-9B: frames get smaller as the video grows: 440 tokens per frame at 1 s, 14 at 3,600 s, as the
+  processor bounds the pixels of the whole video.
+```
+
+## Every adapter with a 1 GiB KV cache
+
+```bash
+mllm-tokens fit video --memory 1GiB --trust-remote-code -m google/gemma-4-e4b-it -m Qwen/Qwen3.5-9B ...  # and so on for each model
+```
+
+1280×720 synthetic inputs, a 1 GiB KV-cache budget (bfloat16), no reserve, the search limit at 3,600 s; processor and config files only, transformers 5.26.0. "Budget" is the most tokens whose KV cache fits in 1 GiB; in every case it is below the model's context, so memory is the limit.
+
+**Video** (each model's default sampling, without the soundtrack):
+
+| Model | Budget (tokens) | Fits | Frames sampled | One frame every | Tokens per frame | Prompt tokens | KV cache | Why |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Gemma 4 E4B | 64,258 | 3,600 s+ | 32 | 112 s | 66 | 2,411 | 57.6 MiB | 32 frames at any length |
+| Gemma 4 12B | 45,076 | 3,600 s+ | 32 | 112 s | 66 | 2,415 | 357.4 MiB | 32 frames at any length |
+| Gemma 4 31B | 2,877 | 3,600 s+ | 32 | 112 s | 66 | 2,415 | 987.9 MiB | 32 frames at any length |
+| Qwen3-VL-8B | 7,281 | 8 s | 16 | 0.5 s | 440 | 7,115 | 1,000.6 MiB | memory: 2 fps at full size |
+| Qwen3-Omni-30B-A3B | 10,922 | 15 s | 30 | 0.5 s | 360 | 10,813 | 1,013.7 MiB | memory: 2 fps at full size |
+| Qwen3.5-9B | 32,768 | 3,600 s+ | 768 | 4.7 s | 14 | 14,870 | 464.7 MiB | pixel budget, then 768 frames |
+| Qwen4-35B-A3B | 50,840 | 3,600 s+ | 768 | 4.7 s | 14 | 14,884 | 299.8 MiB | pixel budget, then 768 frames |
+| MiniCPM-o 4.5 | 7,281 | 3,600 s+ | 64 | 56 s | 64 | 4,240 | 596.3 MiB | 1 fps up to 64 frames |
+| Nemotron 3 Nano Omni | 174,762 | 3,600 s+ | 256 | 14 s | 256 | 70,353 | 412.2 MiB | 2 fps up to 256 frames |
+| LFM3-Omni-2B | 87,168 | 3,600 s+ | 384 | 9.4 s | 30 | 13,211 | 157.3 MiB | pixel budget, then 384 frames |
+| WeMM-Video-9B | 32,768 | 44 s | 88 | 0.5 s | 360 | 32,081 | 1,002.5 MiB | memory: 2 fps at full size |
+
+Three behaviours show up:
+
+- **A fixed number of frames.** Gemma 4 always samples 32 frames, so every length from 8 s on costs the same 2,411 tokens; an hour of video is 32 stills, one every 112 s. MiniCPM-o takes one frame per second up to 64 (from 64 s on, frames are spread out), and Nemotron two per second up to 256 (from 128 s on). Their tokens stop growing at that point, and so does the KV cache.
+- **A pixel budget for the whole video.** The video processors of Qwen3.5, Qwen4, and LFM3-Omni limit the pixels of all frames together (`size.longest_edge` = 25,165,824 in their video processor configs, about 12,000 tokens). Up to about 13 s each 1280×720 frame keeps its full 440 tokens; after that the processor takes more frames (2 per second, up to 768 or 384) but shrinks each one, down to 14 tokens per frame for Qwen3.5 at an hour (about 1/30 of the pixels of a frame in a short clip). The video tokens stay near 11,000 at any length. Qwen3-VL has the same pixel budget in its config, but its larger KV cache per token runs out of memory first, at 8 s.
+- **Growth until the memory runs out.** Qwen3-VL, Qwen3-Omni, and WeMM-Video keep 2 frames per second at full size within this budget, so their limit is a real length: 8 s, 15 s, and 44 s. WeMM's pixel budget is four times larger (100,663,296), so it would keep full-size frames up to about a minute.
+
+So "3,600 s+" answers "will an hour of video run out of KV-cache memory?" (no), not "will the model see the hour?". To compare what the models see, read the frames and tokens per frame, or give the length you need and compare the KV cache.
+
+**Images** (1280×720, as many as fit in one prompt):
+
+| Model | Budget (tokens) | Tokens per image | Fits | Prompt tokens | KV cache |
+|---|---:|---:|---:|---:|---:|
+| Gemma 4 E4B | 64,258 | 264 | 241 images | 64,118 | 1,021.8 MiB |
+| Gemma 4 12B | 45,076 | 264 | 169 images | 44,970 | 1,022.3 MiB |
+| Gemma 4 31B | 2,877 | 264 | 10 images | 2,676 | 1,008.3 MiB |
+| Qwen3-VL-8B | 7,281 | 880 | 8 images | 7,067 | 993.8 MiB |
+| Qwen3-Omni-30B-A3B | 10,922 | 880 | 12 images | 10,595 | 993.3 MiB |
+| Qwen3.5-9B | 32,768 | 880 | 37 images | 32,647 | 1,020.2 MiB |
+| Qwen4-35B-A3B | 50,840 | 880 | 57 images | 50,299 | 1,013.1 MiB |
+| MiniCPM-o 4.5 | 7,281 | 448 | 15 images | 7,025 | 987.9 MiB |
+| Nemotron 3 Nano Omni | 174,762 | 768 | 226 images | 174,266 | 1,021.1 MiB |
+| LFM3-Omni-2B | 87,168 | 880 | 98 images | 86,450 | 1,015.6 MiB |
+| WeMM-Video-9B | 32,768 | 880 | 37 images | 32,649 | 1,020.3 MiB |
+
+Images have no sampling cap, so every model fills the budget. The differences come from the KV cache per token: Nemotron (6 attention layers among 52 Mamba-2 and MoE layers) and the hybrid Qwen3.5, Qwen4, and LFM3-Omni decoders keep keys and values in few layers, while Qwen3-VL and MiniCPM-o keep them in every layer.
+
+**Audio** (models with an audio encoder):
+
+| Model | Budget (tokens) | Audio tokens per second | Fits | Prompt tokens | KV cache | Why |
+|---|---:|---:|---:|---:|---:|---|
+| Gemma 4 E4B | 64,258 | 25 | 3,600 s+ | 764 | 31.9 MiB | at most 750 audio tokens (30 s) |
+| Gemma 4 12B | 45,076 | 25 | 1,802 s | 45,068 | 1,023.9 MiB | memory |
+| Qwen3-Omni-30B-A3B | 10,922 | 13 | 839 s | 10,920 | 1,023.8 MiB | memory |
+| MiniCPM-o 4.5 | 7,281 | 10 | 726 s | 7,279 | 1,023.6 MiB | memory |
+| Nemotron 3 Nano Omni | 174,762 | 12.5 | 3,600 s+ | 45,021 | 263.8 MiB | search limit; the memory holds about 4 hours |
+| LFM3-Omni-2B | 87,168 | 12.5 | 3,600 s+ | 45,016 | 530.0 MiB | search limit; the memory holds about 2 hours |
+| WeMM-Video-9B | 32,768 | 10 (+1 timestamp) | 1,770 s | 32,537 | 1,016.8 MiB | memory |
+
+Gemma 4 E4B's processor stops at 750 audio tokens, so longer audio is cut at 30 s (the 12B processor does not cut). Gemma 4 31B, Qwen3-VL, Qwen3.5, and Qwen4 have no audio input and report an error. WeMM-Video adds one timestamp token per second of audio (counted as template) and pads each clip to 30 s windows.
