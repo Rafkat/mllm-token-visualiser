@@ -338,6 +338,12 @@ class TokenReport:
 
         print_report(self, **options)
 
+    def _repr_html_(self) -> str:
+        """The HTML page, for notebooks (see ``mllm_tokens.notebook``)."""
+        from mllm_tokens.notebook import iframe
+
+        return iframe(self.to_html())
+
     def to_html(self, **options: Any) -> str:
         """Return a self-contained HTML report; see ``mllm_tokens.html_report``.
 

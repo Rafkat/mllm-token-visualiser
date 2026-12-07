@@ -127,6 +127,12 @@ class SweepResult:
         writer.writerows(asdict(point) for point in self.points)
         return buffer.getvalue()
 
+    def _repr_html_(self) -> str:
+        """The HTML page, for notebooks (see ``mllm_tokens.notebook``)."""
+        from mllm_tokens.notebook import iframe
+
+        return iframe(self.to_html())
+
     def to_html(self, *, title: str | None = None) -> str:
         """Self-contained page with line charts and table views."""
         import html as html_module

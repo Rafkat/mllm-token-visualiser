@@ -674,6 +674,8 @@ distribution: mllm-token-visualiser
 import:       mllm_tokens
 ```
 
+
+In Jupyter and other notebooks, a report as the last expression of a cell shows its HTML page inline (`TokenReport`, `ConversationSetReport`, `TurnGrowth`, `StreamTimeline`, and `SweepResult` define `_repr_html_`). The page runs in an `iframe`, so its styles and scripts stay separate from the notebook's; it grows to the page's height where the notebook lets outputs run scripts and stays 720 px high otherwise.
 ## Architecture
 
 ```text
