@@ -529,6 +529,9 @@ def render_conversations(
             Text("By message position", style="bold"),
             _positions_table(report, max_positions),
             Text(),
+            Text("By turn", style="bold"),
+            _turns_table(report, max_positions),
+            Text(),
             Text("Largest messages", style="bold"),
             _largest_messages_table(report),
             Text(),
@@ -803,6 +806,40 @@ def _positions_table(report: Any, max_positions: int) -> RenderableType:
             ),
         )
     return table
+
+
+def _turns_table(report: Any, max_rows: int) -> RenderableType:
+    turns = report.by_turn()
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Turn")
+    table.add_column("Convs", justify="right")
+    table.add_column("Median", justify="right")
+    table.add_column("Mean", justify="right")
+    table.add_column("Max", justify="right")
+    table.add_column("Largest in", justify="right")
+    for entry in turns[:max_rows]:
+        d = entry.distribution
+        name = entry.turn
+        if entry.messages > entry.conversations:
+            name += f" ({entry.messages} msgs)"
+        table.add_row(
+            name,
+            f"{entry.conversations:,}",
+            _stat(d.median),
+            _stat(d.mean),
+            f"{d.max:,}",
+            f"{entry.largest_in:,}",
+        )
+    note = Text(
+        "A turn starts at each user message, so turns line up across "
+        "conversations with and without a system prompt; several messages "
+        "with one label in a conversation are added together.",
+        style="dim",
+    )
+    if len(turns) > max_rows:
+        more = f"{len(turns) - max_rows} more turns in the JSON output."
+        return Group(table, Text(more, style="dim"), note)
+    return Group(table, note)
 
 
 def _largest_messages_table(report: Any) -> Table:

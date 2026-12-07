@@ -146,6 +146,31 @@ class PositionStats:
 
 
 @dataclass(frozen=True, slots=True)
+class TurnStats:
+    """Messages of one turn label (``user 2``, ``assistant 2``) across
+    conversations.
+
+    A turn starts at each user message, so labels line up across
+    conversations of different shapes: ``system``, ``user 1``,
+    ``assistant 1``, ``user 2``, ... Messages before the first user message
+    are turn 0 (``system`` for a system prompt). When a conversation has
+    several messages with one label (two assistant messages in a turn), their
+    tokens are added: ``distribution`` has one value per conversation.
+    ``largest_in`` counts the conversations whose largest message has this
+    label.
+    """
+
+    turn: str
+    number: int
+    role: str
+    conversations: int
+    messages: int
+    distribution: Distribution
+    by_kind: dict[str, int]
+    largest_in: int
+
+
+@dataclass(frozen=True, slots=True)
 class LargestMessage:
     conversation_id: str
     message: MessageTokens
@@ -288,6 +313,46 @@ class ConversationSetReport:
             for index in sorted(grouped)
         )
 
+    def by_turn(self) -> tuple[TurnStats, ...]:
+        """Per-turn statistics (see ``TurnStats``), in turn order."""
+        grouped: dict[str, list[list[MessageTokens]]] = {}
+        keys: dict[str, tuple[int, int, str]] = {}
+        largest: Counter[str] = Counter()
+        for conversation in self.analysed():
+            labels = turn_labels(conversation.messages)
+            per_label: dict[str, list[MessageTokens]] = {}
+            for message in conversation.messages:
+                if message.message_index is None:
+                    continue
+                label, key = labels[message.message_index]
+                per_label.setdefault(label, []).append(message)
+                keys[label] = key
+            for label, messages in per_label.items():
+                grouped.setdefault(label, []).append(messages)
+            top = conversation.largest_message
+            if top is not None:
+                largest[labels[top.message_index][0]] += 1
+        result = []
+        for label in sorted(grouped, key=keys.__getitem__):
+            groups = grouped[label]
+            number, _, role = keys[label]
+            flat = [m for group in groups for m in group]
+            result.append(
+                TurnStats(
+                    turn=label,
+                    number=number,
+                    role=role,
+                    conversations=len(groups),
+                    messages=len(flat),
+                    distribution=Distribution.of(
+                        sum(m.tokens for m in group) for group in groups
+                    ),
+                    by_kind=_sum_kinds(flat),
+                    largest_in=largest[label],
+                )
+            )
+        return tuple(result)
+
     def closing_tokens(self) -> Distribution:
         """Tokens after each conversation's last message (generation prompt)."""
         return Distribution.of(c.closing_tokens for c in self.analysed())
@@ -323,6 +388,7 @@ class ConversationSetReport:
             "closing_tokens": asdict(self.closing_tokens()),
             "by_role": [asdict(entry) for entry in self.by_role()],
             "by_position": [asdict(entry) for entry in self.by_position()],
+            "by_turn": [asdict(entry) for entry in self.by_turn()],
             "largest_messages": [asdict(entry) for entry in self.largest_messages()],
             "prefix_sharing": _sharing_dict(self.prefix_sharing),
             "conversations": [asdict(c) for c in self.conversations],
@@ -382,6 +448,7 @@ class ConversationSetReport:
             "conversation_id",
             "message_index",
             "role",
+            "turn",
             "tokens",
             "share",
             *TOKEN_KINDS,
@@ -391,12 +458,16 @@ class ConversationSetReport:
         rows = []
         for c in self.analysed():
             top = c.largest_message
+            labels = turn_labels(c.messages)
             for m in c.messages:
                 rows.append(
                     {
                         "conversation_id": c.conversation_id,
                         "message_index": m.message_index,
                         "role": m.role,
+                        "turn": labels[m.message_index][0]
+                        if m.message_index is not None
+                        else None,
                         "tokens": m.tokens,
                         "share": round(m.share, 6),
                         **m.by_kind,
@@ -749,6 +820,31 @@ def _content_item(item: object, base: Path, where: str) -> Content:
 
 
 # Helpers -----------------------------------------------------------------
+
+
+ROLE_ORDER = {"system": 0, "user": 1, "assistant": 2}
+
+
+def turn_labels(
+    messages: Iterable[MessageTokens],
+) -> dict[int, tuple[str, tuple[int, int, str]]]:
+    """Turn label and sort key for each message index.
+
+    A turn starts at each user message: ``user 1`` is the first user
+    message, ``assistant 1`` an answer to it. Messages before the first user
+    message are turn 0; a system prompt there is ``system``.
+    """
+    labels: dict[int, tuple[str, tuple[int, int, str]]] = {}
+    number = 0
+    for message in messages:
+        if message.message_index is None:
+            continue
+        role = message.role or "?"
+        if role == "user":
+            number += 1
+        label = "system" if role == "system" and number == 0 else f"{role} {number}"
+        labels[message.message_index] = (label, (number, ROLE_ORDER.get(role, 3), role))
+    return labels
 
 
 def _percentile(ordered: Sequence[int], fraction: float) -> float:

@@ -183,7 +183,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   <section class="card" aria-labelledby="heat-title">
     <div class="card-head">
       <h2 id="heat-title">Tokens per message</h2>
-      <p>One row per conversation, one column per message position. Hover or focus a cell for its breakdown.</p>
+      <p>One row per conversation, one column per message position or turn. Hover or focus a cell for its breakdown.</p>
+      <span class="actions" role="group" aria-label="Columns">
+        <button type="button" data-align="position" aria-pressed="true">By position</button>
+        <button type="button" data-align="turn" aria-pressed="false">By turn</button>
+      </span>
       <button type="button" data-toggle="heat-table">Show table</button>
     </div>
     <div id="heat-chart"></div>
@@ -430,36 +434,73 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   const lo = Math.log(allTokens.length ? Math.max(1, Math.min(...allTokens)) : 1);
   const hi = Math.log(Math.max(1, ...allTokens));
   const step = (t) => hi > lo ? Math.round(((Math.log(Math.max(1, t)) - lo) / (hi - lo)) * (HEAT_STEPS - 1)) : HEAT_STEPS - 1;
+  // Columns are message positions, or turns: a turn starts at each user
+  // message (as TurnStats in Python), so conversations with and without a
+  // system prompt line up.
+  let align = "position";
+  function turnCells(c) {
+    const cells = new Map();
+    let n = 0;
+    for (const m of realMessages(c)) {
+      const role = m.role || "?";
+      if (role === "user") n += 1;
+      const name = role === "system" && n === 0 ? "system" : `${role} ${n}`;
+      const e = cells.get(name) || { tokens: 0, share: 0, by_kind: {}, indices: [] };
+      e.tokens += m.tokens; e.share += m.share; e.indices.push(m.message_index);
+      for (const [k, v] of Object.entries(m.by_kind)) e.by_kind[k] = (e.by_kind[k] || 0) + v;
+      cells.set(name, e);
+    }
+    return cells;
+  }
+  const turnNames = data.by_turn.map((t) => t.turn);
   function drawHeat() {
     const host = document.getElementById("heat-chart");
-    const grid = el("div", { class: "heat", style: `grid-template-columns: minmax(80px, max-content) repeat(${positions}, minmax(44px, 1fr)) minmax(44px, 1fr)` });
+    const byTurn = align === "turn";
+    const columns = byTurn ? turnNames.slice(0, MAX_POSITIONS) : [...Array(positions).keys()];
+    const grid = el("div", { class: "heat", style: `grid-template-columns: minmax(80px, max-content) repeat(${columns.length}, minmax(${byTurn ? 76 : 44}px, 1fr)) minmax(44px, 1fr)` });
     grid.append(el("span", {}));
-    for (let i = 0; i < positions; i += 1) grid.append(el("span", { class: "hd" }, `#${i}`));
+    for (const column of columns) grid.append(el("span", { class: "hd" }, byTurn ? column : `#${column}`));
     grid.append(el("span", { class: "hd" }, "end"));
     for (const c of visible()) {
       grid.append(el("span", { class: "name", title: c.conversation_id }, c.conversation_id));
       const byIndex = new Map(c.messages.map((m) => [m.message_index, m]));
+      const cells = byTurn ? turnCells(c) : null;
       const topMessage = largestOf(c);
-      for (const index of [...Array(positions).keys(), null]) {
-        const m = byIndex.get(index);
+      for (const column of [...columns, null]) {
+        let m, label, isTop;
+        if (column === null || !byTurn) {
+          m = byIndex.get(column);
+          label = column === null ? "end" : m && `#${column} ${m.role}`;
+          isTop = topMessage && column !== null && column === topMessage.message_index;
+        } else {
+          m = cells.get(column);
+          label = m && column + (m.indices.length > 1 ? ` (messages ${m.indices.map((x) => `#${x}`).join(", ")})` : ` (#${m.indices[0]})`);
+          isTop = topMessage && m && m.indices.includes(topMessage.message_index);
+        }
         if (!m) { grid.append(el("span", { class: "cell empty" })); continue; }
         const n = step(m.tokens);
-        const isTop = topMessage && index === topMessage.message_index;
-        const label = index === null ? "end" : `#${index} ${m.role}`;
         const cell = el("span", { class: isTop ? "cell top" : "cell", tabindex: "0",
           style: `background:var(--heat-${n});color:var(${n >= 7 ? "--heat-ink-high" : "--heat-ink-low"})`,
           "aria-label": `${c.conversation_id}, ${label}: ${fmt(m.tokens)} tokens${isTop ? ", largest message" : ""}` }, fmt(m.tokens));
         attachTip(grid, cell, () => [el("div", { class: "value" }, `${fmt(m.tokens)} tokens · ${pct(m.share)} of the conversation`),
-          el("div", { class: "row" }, `${c.conversation_id} · ${index === null ? "closing template" : label}${isTop ? " · largest" : ""}`), ...kindRows(m.by_kind)]);
+          el("div", { class: "row" }, `${c.conversation_id} · ${column === null ? "closing template" : label}${isTop ? " · largest" : ""}`), ...kindRows(m.by_kind)]);
         grid.append(cell);
       }
     }
     const ramp = el("span", { class: "ramp" }, ...[...Array(HEAT_STEPS).keys()].map((n) => el("span", { style: `background:var(--heat-${n})` })));
     const scale = el("div", { class: "scale" }, `${fmt(Math.exp(lo))} tokens`, ramp, `${fmt(Math.exp(hi))} (log scale)`,
       el("span", { class: "topkey" }), "largest message of the conversation");
-    const extra = Math.max(0, ...ok.map((c) => realMessages(c).length)) - positions;
     host.replaceChildren(grid, scale);
-    if (extra > 0) host.append(el("p", { class: "note" }, `Positions after #${positions - 1} are not shown; see the table or JSON.`));
+    const hidden = byTurn ? turnNames.length - columns.length : Math.max(0, ...ok.map((c) => realMessages(c).length)) - positions;
+    if (hidden > 0) host.append(el("p", { class: "note" }, `${fmt(hidden)} more ${byTurn ? "turns" : "positions"} are not shown; see the table or JSON.`));
+    if (byTurn) host.append(el("p", { class: "note" }, "A turn starts at each user message; several messages with one label in a conversation are added together."));
+  }
+  for (const button of document.querySelectorAll("[data-align]")) {
+    button.addEventListener("click", () => {
+      align = button.dataset.align;
+      for (const b of document.querySelectorAll("[data-align]")) b.setAttribute("aria-pressed", String(b === button));
+      drawHeat();
+    });
   }
   const heatColumns = Math.max(0, ...ok.map((c) => realMessages(c).length));
   document.getElementById("heat-table").append(table([

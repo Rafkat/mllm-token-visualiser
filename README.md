@@ -424,6 +424,8 @@ stats.save_html("chats.html")
 
 `analyze_conversations` also accepts a dict of ID to messages or a list of message lists.
 
+Positions are message indices, so when some conversations start with a system prompt and others do not, "message 1" is a user message in some and an assistant message in others (each position lists its roles). The "By turn" table and the HTML heatmap's "By turn" view line conversations up by turn instead: a turn starts at each user message, giving `system`, `user 1`, `assistant 1`, `user 2`, ...; several messages with one label in a conversation are added together. In Python: `stats.by_turn()`; the messages CSV has a `turn` column.
+
 ### Prefix cache across conversations
 
 Servers with automatic prefix caching (vLLM, SGLang) reuse the KV cache of an earlier request that starts with the same tokens, such as a shared system prompt or the same image. The report shows, for each conversation in order, the longest prefix it shares with any earlier conversation (`shared_prefix_tokens`, the "Reused prefix" column), the total reused and prefilled, and the prefix common to all conversations. Placeholder token IDs are the same for every image, so media positions are keyed by the file's content hash (as vLLM hashes multimodal inputs): a byte-identical copy of an image matches, a different image does not. `--block-size 16` rounds each reuse down to whole blocks, as vLLM caches in blocks of 16 tokens by default. In Python: `stats.prefix_sharing` (a `PrefixSharing`) and `analyze_conversations(..., block_size=16)`.
