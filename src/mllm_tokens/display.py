@@ -536,7 +536,10 @@ def render_conversations(
                 "A message includes its role header and the previous end-of-turn "
                 "marker; 'end' is the closing template and generation prompt. "
                 "Each conversation is a separate prompt: the KV-cache total is "
-                "the memory to hold all of their caches at once.",
+                "the memory to hold all of their caches at once. Reused prefix: "
+                "the longest prefix shared with an earlier conversation (in "
+                "order), which a server with prefix caching does not prefill "
+                "again; media match only when the file content is the same.",
                 style="dim",
             ),
         ]
@@ -590,6 +593,29 @@ def _conversation_summary(report: Any) -> Table:
         "KV cache, all (est.)",
         f"{format_bytes(report.kv_cache_bytes)} ({report.kv_cache_dtype})",
     )
+    sharing = report.prefix_sharing
+    if sharing is not None:
+        size = sharing.block_size
+        blocks = f", {size}-token blocks" if size > 1 else ""
+        table.add_row(
+            "Prefix cache",
+            f"{sharing.shared_tokens:,} of {sharing.total_tokens:,} tokens "
+            f"({sharing.share:.1%}) reused from earlier conversations; "
+            f"{sharing.prefilled_tokens:,} prefilled{blocks}",
+        )
+        if sharing.compared > 1:
+            table.add_row(
+                "Common prefix",
+                f"{sharing.common_tokens:,} "
+                + ("token starts" if sharing.common_tokens == 1 else "tokens start")
+                + " every conversation",
+            )
+        if sharing.unavailable:
+            table.add_row(
+                "",
+                f"{sharing.unavailable:,} conversation(s) without token IDs "
+                "not compared",
+            )
     return table
 
 
@@ -642,6 +668,9 @@ def _conversations_table(report: Any, shown: Sequence[Any], width: int) -> Table
     show_kv = report.kv_cache_bytes is not None
     if show_kv:
         table.add_column("KV cache", justify="right")
+    show_shared = report.prefix_sharing is not None
+    if show_shared:
+        table.add_column("Reused prefix", justify="right")
 
     largest = max((c.total_tokens or 0 for c in shown), default=0)
     for c in shown:
@@ -661,6 +690,9 @@ def _conversations_table(report: Any, shown: Sequence[Any], width: int) -> Table
         ]
         if show_kv:
             row.append(format_bytes(c.kv_cache_bytes))
+        if show_shared:
+            reused = c.shared_prefix_tokens
+            row.append("—" if reused is None else f"{reused:,}")
         table.add_row(*row)
     return table
 

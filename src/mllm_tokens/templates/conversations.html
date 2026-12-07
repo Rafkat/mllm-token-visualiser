@@ -319,6 +319,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   tiles.append(tile("Per conversation, median", stat(ct.median), `mean ${stat(ct.mean)} · p90 ${stat(ct.p90)} · max ${fmt(ct.max)}`));
   tiles.append(tile("Per message, median", stat(mt.median), `mean ${stat(mt.mean)} · p90 ${stat(mt.p90)} · max ${fmt(mt.max)}`));
   tiles.append(tile("KV cache, all (estimate)", bytes(s.kv_cache_bytes), "sum of the conversations' caches"));
+  const ps = data.prefix_sharing;
+  if (ps) tiles.append(tile("Prefix cache reuse", `${(ps.share * 100).toFixed(1)}%`,
+    `${fmt(ps.shared_tokens)} of ${fmt(ps.total_tokens)} tokens reused from earlier conversations` +
+    (ps.compared > 1 ? ` · ${fmt(ps.common_tokens)} common to all` : "") + (ps.block_size > 1 ? ` · ${ps.block_size}-token blocks` : "")));
   if (s.failed) tiles.append(tile("Failed", fmt(s.failed), "see Notes"));
 
   // Kinds: one whole split into parts.
@@ -417,6 +421,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     ...used.map((k) => ({ label: k, num: true, value: (c) => c.error ? "—" : fmt(c.by_kind[k] || 0) })),
     { label: "Largest message", value: (c) => { const m = largestOf(c); return m ? `#${m.message_index} ${m.role}: ${fmt(m.tokens)} (${pct(m.share)})` : "—"; } },
     { label: "KV cache (estimate)", num: true, value: (c) => bytes(c.kv_cache_bytes) },
+    ...(data.prefix_sharing ? [{ label: "Reused prefix", num: true, value: (c) => c.shared_prefix_tokens === null ? "—" : fmt(c.shared_prefix_tokens) }] : []),
   ], conversations));
 
   // Heatmap: conversation x message position, colour on a log scale.

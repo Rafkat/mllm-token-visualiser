@@ -410,6 +410,14 @@ stats.save_html("chats.html")
 
 `analyze_conversations` also accepts a dict of ID to messages or a list of message lists.
 
+### Prefix cache across conversations
+
+Servers with automatic prefix caching (vLLM, SGLang) reuse the KV cache of an earlier request that starts with the same tokens, such as a shared system prompt or the same image. The report shows, for each conversation in order, the longest prefix it shares with any earlier conversation (`shared_prefix_tokens`, the "Reused prefix" column), the total reused and prefilled, and the prefix common to all conversations. Placeholder token IDs are the same for every image, so media positions are keyed by the file's content hash (as vLLM hashes multimodal inputs): a byte-identical copy of an image matches, a different image does not. `--block-size 16` rounds each reuse down to whole blocks, as vLLM caches in blocks of 16 tokens by default. In Python: `stats.prefix_sharing` (a `PrefixSharing`) and `analyze_conversations(..., block_size=16)`.
+
+Checked on all five model families: with the same system prompt and question, a copy of the image reuses the whole prompt, and a different image stops reuse at the first image token (position 15 to 18, depending on the model).
+
+The cache is assumed large enough to keep every earlier prompt; eviction, and reuse of generated tokens from earlier answers, are not modelled. The total reused does not depend on the order of the conversations.
+
 ## Turn-by-turn growth
 
 `mllm-tokens turns` follows a chat session that keeps the KV cache between turns, message by message:

@@ -25,6 +25,12 @@ behaviour).
   timeline. In Python: `mllm_tokens.streaming.duplex_timeline()`.
   `--text SECOND:TEXT` adds text sent in a second (the duplex
   `text_list` input); with `--no-video --no-audio` the stream is text alone.
+- Prefix cache across conversations: `mllm-tokens conversations` reports,
+  for each conversation, the longest prefix it shares with an earlier one
+  (what a server with prefix caching reuses), the total reused and
+  prefilled, and the prefix common to all. Media positions are keyed by file
+  content, so different images never match. `--block-size` rounds reuse to
+  whole cache blocks. In Python: `ConversationSetReport.prefix_sharing`.
 
 ### Fixed
 
