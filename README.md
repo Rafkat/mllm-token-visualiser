@@ -393,6 +393,30 @@ The budget is the smallest of the model's context length (or `--context`) and th
 
 The search assumes the prompt does not shrink as the input grows.
 
+Example output (processor and config files only, transformers 5.26.0; column widths shortened). How many 1280×720 images fit in one prompt, keeping 1,024 tokens for the answer:
+
+```text
+$ mllm-tokens fit image -m Qwen/Qwen3-VL-8B-Instruct -m google/gemma-4-e4b-it --reserve 1024
+What fits: images of 1280×720 in one prompt
+  Model                                           Budget          Fits    Tokens    KV cache    Next
+  Qwen/Qwen3-VL-8B-Instruct    261,120 (context − 1,024)    296 images   261,083   35.85 GiB    297 images: 261,965 tokens
+  google/gemma-4-e4b-it        130,048 (context − 1,024)    488 images   129,820    2.00 GiB    489 images: 130,086 tokens
+```
+
+Each image costs Qwen3-VL 882 tokens and Gemma 4 E4B 266, so the context runs out at 296 and 488 images. The KV cache of the full prompt shows that the context is not the binding limit on a small GPU: Qwen3-VL would need 35.85 GiB for it. With a KV-cache budget of 1 GiB instead, for video:
+
+```text
+$ mllm-tokens fit video -m Qwen/Qwen3-VL-8B-Instruct -m google/gemma-4-e4b-it --memory 1GiB
+What fits: seconds of 1280×720 video (4 fps source)
+  Model                                 Budget        Fits    Tokens        KV cache    Next
+  Qwen/Qwen3-VL-8B-Instruct     7,281 (memory)         8 s     7,115    1,000.55 MiB    9 s: 8,003 tokens
+  google/gemma-4-e4b-it        42,838 (memory)    3,600 s+     2,411       57.63 MiB    search limit (3,600 s) reached
+ⓘ google/gemma-4-e4b-it: shortest input analysed is 8 s; shorter ones fail: ValueError: When loading
+the video with num_frames=32, the requested number of frames exceeds total_num_frames=16. ...
+```
+
+1 GiB holds 7,281 tokens of Qwen3-VL's KV cache (147,456 bytes per token), so 8 s of video fit and 9 s do not. Gemma 4 E4B samples 32 frames whatever the length, so every duration up to the search limit takes 2,411 tokens; its cache is also much smaller per token (25,064 bytes on average here, as the estimate counts its sliding-window and shared-KV layers). Clips shorter than 8 s at 4 fps have fewer than 32 frames, which its processor rejects, so the search starts at 8 s.
+
 ## Conversation sets
 
 `mllm-tokens conversations` analyses many conversations with one model and reports statistics across them and per message inside each one: which conversations and which messages take the most tokens, the distribution of tokens per conversation and per message, totals by role, and the average message at each position.
@@ -414,6 +438,8 @@ Per conversation       median 575 · mean 780 · p90 1,614 · max 2,262
 Per message            median 15 · mean 227.9 · p90 583 · max 2,217
 Largest conversation   video-follow-up: 2,262 tokens (58.0% of all)
 KV cache, all (est.)   137.27 MiB (bfloat16)
+Prefix cache           15 of 3,900 tokens (0.4%) reused from earlier conversations; 3,885 prefilled
+Common prefix          2 tokens start every conversation
 
 Tokens per message
   Conversation             #0        #1       #2      #3      #4     #5    end
@@ -447,6 +473,41 @@ stats.save_html("chats.html")
 `analyze_conversations` also accepts a dict of ID to messages or a list of message lists.
 
 Positions are message indices, so when some conversations start with a system prompt and others do not, "message 1" is a user message in some and an assistant message in others (each position lists its roles). The "By turn" table and the HTML heatmap's "By turn" view line conversations up by turn instead: a turn starts at each user message, giving `system`, `user 1`, `assistant 1`, `user 2`, ...; several messages with one label in a conversation are added together. In Python: `stats.by_turn()`; the messages CSV has a `turn` column.
+
+For `examples/assets/conversations.jsonl`, two conversations start with a system prompt and three do not, so by position message #0 mixes system prompts with first questions and #1 mixes questions with answers. By turn, each row holds one kind of message:
+
+```text
+By message position
+  Msg    Roles                  Count    Median     Mean      Max    Largest in
+   #0    system 2, user 3           5       547    684.4    2,217             3
+   #1    user 2, assistant 2        4        15     80.2      280             1
+   #2    assistant 2, user 2        4      14.5     19.5       38             1
+   #3    assistant 1, user 1        2      13.5     13.5       14             0
+   #4    assistant                  1        20       20       20             0
+   #5    user                       1         7        7        7             0
+
+By turn
+  Turn           Convs    Median     Mean      Max    Largest in
+  system             2      10.5     10.5       11             0
+  user 1             5       547    739.2    2,217             4
+  assistant 1        4        16     20.2       38             1
+  user 2             3        12       12       13             0
+  assistant 2        2        17       17       20             0
+  user 3             1         7        7        7             0
+```
+
+The first user turn, where the media is, holds most of the tokens in four of the five conversations; follow-up questions and answers are 7 to 38 tokens. The messages CSV labels each row:
+
+```text
+conversation_id,message_index,role,turn,tokens,share,text,image,video,audio,template,kv_cache_bytes,largest
+image-qa,0,system,system,11,0.035144,7,0,0,0,4,630784,False
+image-qa,1,user,user 1,280,0.894569,6,266,0,0,8,16056320,True
+image-qa,2,assistant,assistant 1,17,0.054313,12,0,0,0,5,974848,False
+image-qa,,,,5,0.015974,0,0,0,0,5,286720,False
+video-follow-up,0,user,user 1,2217,0.980106,6,0,1920,0,291,56837497,True
+```
+
+The row without a message index is the closing template and generation prompt.
 
 ### Prefix cache across conversations
 
