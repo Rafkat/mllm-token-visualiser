@@ -23,6 +23,11 @@ behaviour).
   full-attention layers and sliding-attention layers up to their window.
 - Adapters can load their processor themselves (`ModelAdapter.load_processor`;
   `None` keeps `AutoProcessor`).
+- Tencent WeMM-Video (2B, 4B, 9B, 35B-A3B): text, images, video, and audio
+  through the checkpoint's processor (remote code). Its config says
+  `qwen3_5`, so adapters can now be chosen by `config.architectures` before
+  `model_type`. Audio counts per clip come from the processor's metadata,
+  as each clip is split into per-second runs.
 
 ### Changed
 
