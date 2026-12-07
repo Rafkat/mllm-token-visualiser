@@ -71,6 +71,11 @@ behaviour).
   `docs/` (installation, analyse and compare, supported models and video
   sampling, KV cache, sweep, fit, conversations, turns, streaming, Python
   API, development), linked from a table of commands.
+- Every docs page has runnable examples: Python for each command (fit,
+  sweep, turns, streaming, KV cache, video sampling) and CLI where there is
+  one; examples use the repository's sample files instead of placeholder
+  names. `scripts/check_doc_examples.py` runs them all. The docs describe
+  the current adapters, adapter selection, remote-code models, and roadmap.
 
 ## [0.10.0] - 2026-12-04
 

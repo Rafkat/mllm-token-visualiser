@@ -8,7 +8,7 @@ Statistics across many conversations and per message inside each, including pref
 
 ```bash
 mllm-tokens conversations google/gemma-4-e4b-it examples/assets/conversations.jsonl
-mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct chats/ -o chats.html
+mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct examples/assets/ -o chats.html  # every .json/.jsonl in a folder
 ```
 
 Input is one or more `.jsonl` files (one conversation per line), `.json` files (one conversation, a list of them, or `{"conversations": [...]}`), or directories of them. A conversation is a list of messages in the `--messages` format, or `{"id": ..., "messages": [...]}`; without an `id` it is named after the file (`chats:3` for the third conversation of `chats.jsonl`). Each conversation is a separate prompt with its own context: totals add the prompts up, and the summed KV cache is the memory to hold all of their caches at once. A conversation that fails is reported as an error and the rest are still analysed.
@@ -47,7 +47,9 @@ In Python:
 from mllm_tokens import Analyzer, analyze_conversations, load_conversations
 
 analyzer = Analyzer.from_pretrained("google/gemma-4-e4b-it")
-stats = analyze_conversations(analyzer, load_conversations("chats.jsonl"))
+stats = analyze_conversations(
+    analyzer, load_conversations("examples/assets/conversations.jsonl")
+)
 stats.conversation_tokens()  # Distribution: count, total, min, mean, median, p90, max
 stats.by_role(), stats.by_position(), stats.largest_messages(5)
 stats.conversations[0].messages  # MessageTokens per message
@@ -105,15 +107,19 @@ How it is calculated:
 3. **`--block-size N`** rounds each reuse down to whole blocks of N tokens, as vLLM reuses only complete blocks (16 tokens by default).
 4. **Totals**: reused is the sum over conversations ("Reused prefix" column, `shared_prefix_tokens`); prefilled is the total minus reused; the common prefix is what every conversation starts with, such as a shared system prompt.
 
-Example with Qwen3-VL-8B (processor and config files only, transformers 5.26.0). Four conversations share the system prompt "You are a helpful assistant."; `photo-copy.jpg` is a byte-identical copy of `examples/assets/image_sample.jpg` and `other.jpg` is a mirrored version of it (same size, different pixels). Each prompt is 219 tokens: 15 before the image, 192 image tokens, then the question and the generation prompt. `prefix-demo.jsonl` has one line per conversation in the format above, for example:
+Example with Qwen3-VL-8B (processor and config files only, transformers 5.26.0). Four conversations share the system prompt "You are a helpful assistant."; `photo-copy.jpg` is a byte-identical copy of `examples/assets/image_sample.jpg` and `other.jpg` is a mirrored version of it (same size, different pixels). Each prompt is 219 tokens: 15 before the image, 192 image tokens, then the question and the generation prompt. `examples/prefix-demo/conversations.jsonl` has one line per conversation in the format above, for example:
 
 ```json
 {"id": "photo-copy", "messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": [{"type": "image", "path": "photo-copy.jpg"}, {"type": "text", "text": "What is in this picture?"}]}]}
 ```
 
 ```bash
-mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct prefix-demo.jsonl
-mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct prefix-demo.jsonl --block-size 16
+# The copy and the mirrored image (not in the repository):
+cp examples/assets/image_sample.jpg examples/prefix-demo/photo-copy.jpg
+python -c "from PIL import Image, ImageOps; ImageOps.mirror(Image.open('examples/assets/image_sample.jpg')).save('examples/prefix-demo/other.jpg')"
+
+mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct examples/prefix-demo/conversations.jsonl
+mllm-tokens conversations Qwen/Qwen3-VL-8B-Instruct examples/prefix-demo/conversations.jsonl --block-size 16
 ```
 
 | # | Conversation | Image | Question | Reused | Reused, 16-token blocks | Why |
