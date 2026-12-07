@@ -29,6 +29,18 @@ class FakeAnalyzer:
 
         return load
 
+    caps_frames = True
+
+    def frames(self, media):
+        """Two frames per second of video, at most ``cap // 15`` with a cap."""
+        seconds = [
+            int(re.search(r"_(\d+)s", item.path.name).group(1))
+            for item in media
+            if isinstance(item, Video)
+        ]
+        limit = self.cap // 15 if self.cap is not None and self.caps_frames else None
+        return [2 * s if limit is None else min(2 * s, limit) for s in seconds]
+
     def analyze(self, messages, *, kv_cache_dtype="bfloat16"):
         content = messages[0].content
         media = [c for c in content if isinstance(c, Image | Video | Audio)]
@@ -45,7 +57,12 @@ class FakeAnalyzer:
         total = 20 + sum(kinds.values())
         amount = len(media) if media and isinstance(media[0], Image) else None
         FakeAnalyzer.calls.append((self.model_id, amount or total))
+        frames = [
+            SimpleNamespace(modality="video", properties={"frames_sampled": f})
+            for f in self.frames(media)
+        ]
         return SimpleNamespace(
+            media=frames,
             total_tokens=total,
             tokens_by_kind=lambda: kinds,
             kv_cache_bytes=total * PER_TOKEN,
@@ -164,12 +181,17 @@ def test_report_views(tmp_path) -> None:
         max_amount=50,
         reserve=10,
     )
-    console = Console(width=200, record=True, color_system=None)
+    console = Console(width=400, record=True, color_system=None)
     console.print(render_fit(report))
     output = console.export_text()
     payload = json.loads(report.to_json())
 
     assert "What fits: seconds of 1280×720 video (4 fps source)" in output
+    # 32 s at two frames per second; the capped model takes 6 frames.
+    assert "64 (1 per 0.5 s)" in output and "6 (1 per 8.3 s)" in output
+    assert "capped: the input stops growing by 4 s" in output
+    assert "one frame every 8.3 s" in output
+    assert payload["results"][0]["at_max"]["frames"] == 64
     assert "990 (context − 10)" in output
     assert "32 s" in output and "50 s+" in output
     assert "search limit (50 s) reached" in output
@@ -194,3 +216,77 @@ def test_cli(monkeypatch) -> None:
     assert "8 images" in table.output
     assert json.loads(as_json.stdout)["results"][0]["max_amount"] == 4
     assert bad.exit_code == 2
+
+
+def test_frames_and_capped_inputs(tmp_path) -> None:
+    capped = run("video", tmp_path, load=FakeAnalyzer.load(cap=100))
+    growing = run("video", tmp_path)
+    audio = run("audio", tmp_path)
+
+    # 100 media tokens from 4 s on (30 per second); 6 frames from 3 s on.
+    assert capped.limited and capped.capped_from == 4
+    assert capped.at_max.frames == 6
+    assert capped.at_max.seconds_per_frame == 3600 / 6
+    assert growing.capped_from is None and growing.at_max.frames == 64
+    assert audio.at_max.frames is None
+    assert capped.shrinking_frames is None and growing.shrinking_frames is None
+
+
+def test_frames_that_shrink(tmp_path) -> None:
+    from rich.console import Console
+
+    from mllm_tokens.display import render_fit
+
+    class PixelBudget(FakeAnalyzer):
+        """Media tokens capped, but two frames per second at any length."""
+
+        caps_frames = False
+
+    report = fit(
+        ["budget"],
+        "video",
+        workdir=tmp_path,
+        load_analyzer=lambda model_id, **_: PixelBudget(model_id, cap=100),
+        max_amount=50,
+    )
+    result = report.results[0]
+    console = Console(width=400, record=True, color_system=None)
+    console.print(render_fit(report))
+    output = console.export_text()
+
+    assert result.capped_from is None  # more frames at every length
+    first, last = result.shrinking_frames
+    assert (first.amount, first.tokens_per_frame) == (1, 15)
+    assert (last.amount, last.frames, last.tokens_per_frame) == (50, 100, 1)
+    assert "frames get smaller as the video grows: 15 tokens per frame at 1 s" in output
+
+
+def test_memory_budget_follows_the_layer_layout(tmp_path) -> None:
+    class SlidingWindow(FakeAnalyzer):
+        """10 bytes per position up to a 100-position window, 2 beyond it."""
+
+        def kv_cache_bytes(self, tokens, dtype="bfloat16"):
+            return 10 * min(tokens, 100) + 2 * max(0, tokens - 100)
+
+    result = run(
+        "image", tmp_path, load=SlidingWindow.load(context=10**6), memory_bytes=2000
+    )
+
+    # 1,000 + 2 x 500 = 2,000 bytes at 600 tokens; 10 bytes per token, the
+    # average of a one-image prompt, would allow only 200.
+    assert result.budget["memory"] == 600
+    assert result.max_amount == 5  # 20 + 5 x 100 = 520 tokens
+
+
+def test_analyzer_kv_cache_bytes() -> None:
+    from mllm_tokens.analyzer import Analyzer
+
+    class Adapter:
+        def _kv_cache_bytes(self, tokens, dtype):
+            if dtype != "bfloat16":
+                raise ValueError(dtype)
+            return 4 * tokens
+
+    assert Analyzer(Adapter()).kv_cache_bytes(10) == 40
+    assert Analyzer(Adapter()).kv_cache_bytes(10, "fp4") is None
+    assert Analyzer(object()).kv_cache_bytes(10) is None

@@ -791,9 +791,10 @@ def fit(
 
     def progress(model_id, probe) -> None:
         state = "fits" if probe.fits else "too long"
+        frames = f" ({probe.frames:,} frames)" if probe.frames else ""
         typer.echo(
-            f"{model_id}, {probe.amount:,} {unit}: {probe.total_tokens:,} tokens, "
-            f"{state}",
+            f"{model_id}, {probe.amount:,} {unit}{frames}: "
+            f"{probe.total_tokens:,} tokens, {state}",
             err=True,
         )
 

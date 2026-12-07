@@ -1137,13 +1137,17 @@ def render_fit(report: Any) -> RenderableType:
     table.add_column("Model", overflow="fold")
     table.add_column("Budget", justify="right")
     table.add_column("Fits", justify="right")
+    video = report.modality == "video"
+    if video:
+        table.add_column("Frames", justify="right")
+        table.add_column("Tokens/frame", justify="right")
     table.add_column("Tokens", justify="right")
     table.add_column("KV cache", justify="right")
     table.add_column("Next", overflow="fold")
     notes: list[Text] = []
     for result in report.results:
         if result.error:
-            table.add_row(result.model_id, "—", "error", "", "", "")
+            table.add_row(result.model_id, "—", "error", *[""] * (5 if video else 3))
             notes.append(Text(f"✗ Error: {result.model_id}: {result.error}"))
             continue
         binding = min(result.budget, key=result.budget.__getitem__)
@@ -1160,10 +1164,15 @@ def render_fit(report: Any) -> RenderableType:
             following = f"search limit ({result.search_limit:,} {unit}) reached"
         else:
             following = ""
+        frames = []
+        if video:
+            per_frame = at_max.tokens_per_frame if at_max else None
+            frames = [_frames_cell(at_max), f"{per_frame:,.0f}" if per_frame else "—"]
         table.add_row(
             result.model_id,
             budget,
             fits,
+            *frames,
             f"{at_max.total_tokens:,}" if at_max else "—",
             format_bytes(at_max.kv_cache_bytes) if at_max else "—",
             following,
@@ -1175,6 +1184,37 @@ def render_fit(report: Any) -> RenderableType:
                     f"{result.min_amount:,} {unit}; shorter ones fail: "
                     f"{result.shorter_error}",
                     style="dim",
+                )
+            )
+        capped = result.capped_from
+        if capped is not None:
+            sampled = (
+                f"{at_max.frames:,} frames"
+                if video and at_max.frames
+                else f"{at_max.media_tokens:,} {report.modality} tokens"
+            )
+            note = (
+                f"ⓘ {result.model_id}: the input stops growing by {capped:,} {unit} "
+                f"(the shortest length tried that reaches it): the model takes "
+                f"{sampled} at any longer length, so the rest is skipped, not "
+                "held in memory."
+            )
+            if video and at_max.seconds_per_frame:
+                note += (
+                    f" At {result.max_amount:,} s that is one frame every "
+                    f"{_seconds(at_max.seconds_per_frame)} s."
+                )
+            notes.append(Text(note))
+        shrinking = result.shrinking_frames
+        if shrinking is not None:
+            first, last = shrinking
+            notes.append(
+                Text(
+                    f"ⓘ {result.model_id}: frames get smaller as the video grows: "
+                    f"{first.tokens_per_frame:,.0f} tokens per frame at "
+                    f"{first.amount:,} s, {last.tokens_per_frame:,.0f} at "
+                    f"{last.amount:,} s, as the processor bounds the pixels of "
+                    "the whole video."
                 )
             )
         if result.max_amount == 0 and result.probes:
@@ -1196,10 +1236,28 @@ def render_fit(report: Any) -> RenderableType:
             "--reserve; the JSON output has each limit. Tokens and "
             "KV cache are for the whole prompt at the largest input that fits; "
             "'+' means the search limit (--max) still fits. Each count is an "
-            "exact analysis of a synthetic input.",
+            "exact analysis of a synthetic input."
+            + (
+                " Frames: what the model's processor samples from the video "
+                "(its default sampling), and the seconds between them; "
+                "Tokens/frame: video tokens per sampled frame."
+                if video
+                else ""
+            ),
             style="dim",
         ),
     )
+
+
+def _frames_cell(probe: Any) -> str:
+    if probe is None or not probe.frames:
+        return "—"
+    return f"{probe.frames:,} (1 per {_seconds(probe.seconds_per_frame)} s)"
+
+
+def _seconds(value: float) -> str:
+    """Two significant digits below 10 s (0.25, 8.3), whole seconds above."""
+    return f"{value:.2g}" if value < 10 else f"{value:,.0f}"
 
 
 def print_fit(report: Any, *, console: Console | None = None) -> None:

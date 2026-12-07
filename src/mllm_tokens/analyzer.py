@@ -74,6 +74,15 @@ class Analyzer:
         )
         return _with_options(report, self._adapter)
 
+    def kv_cache_bytes(self, tokens: int, dtype: str = "bfloat16") -> int | None:
+        """Estimated KV-cache bytes for a context of ``tokens`` positions,
+        with the model's layer layout (sliding windows, shared or linear
+        layers), or ``None`` when the config does not say."""
+        try:
+            return int(self._adapter._kv_cache_bytes(tokens, dtype))
+        except (AttributeError, TypeError, ValueError, KeyError):
+            return None
+
     def analyze_prompt(
         self,
         text: str,
