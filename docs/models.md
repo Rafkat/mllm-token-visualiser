@@ -1,0 +1,167 @@
+# Supported models
+
+[Documentation index](README.md) · [Project README](../README.md)
+
+Model families, how each one's processor is used, and worked examples. Counts are checked against each model's real processor (processor and config files only, no weights).
+
+## Model families
+
+| Model family | Text | Image | Video | Audio | Status |
+|---|:---:|:---:|:---:|:---:|---|
+| Qwen3-VL | ✅ | ✅ | ✅ | — | Implemented |
+| Qwen3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented |
+| Qwen3.5 / 3.6 / 3.8 | ✅ | ✅ | ✅ | — | Implemented |
+| Qwen4 (and Qwen3.8-Flash-Next) | ✅ | ✅ | ✅ | — | Implemented (Transformers 5.26+, remote code) |
+| MiniCPM-o 4.5 | ✅ | ✅ | ✅ | ✅ | Implemented |
+| Gemma 4 | ✅ | ✅ | Checkpoint-dependent | Checkpoint-dependent | Implemented |
+| NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented |
+| LiquidAI LFM3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
+| Tencent WeMM-Video (2B, 4B, 9B, 35B-A3B) | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
+
+Qwen3.5, 3.6, and 3.8 (`model_type` `qwen3_5` and `qwen3_5_moe`, 0.8B to 397B) use Qwen3-VL's processor, so images and video are counted the same way (192 image and 11,200 video tokens on the sample files, matching the processor's placeholders). Their decoders are hybrid: only every fourth layer is full attention, and the others are linear-attention (Gated DeltaNet) layers with a fixed-size state. The KV-cache estimate counts the full-attention layers only (32 KiB per token in bfloat16 for Qwen3.5-9B, where counting all 32 layers would give 128 KiB); this matches the keys and values a Transformers `DynamicCache` holds, and the fixed-size linear-attention state is not included.
+
+Qwen4 (`qwen4`, `qwen4_moe`; 1,048,576-token context) and Qwen3.8-Flash-Next (`qwen4_exp`) need Transformers 5.26 or newer. Qwen4's processor is remote code (`--trust-remote-code`) that renders the chat in Python and needs `pip install tiktoken xgrammar`; its image and video counts match Qwen3.5's on the sample files. Their hybrid decoders use `indexed_attention` layers, which keep keys and values per position, plus an indexer that caches one compressed key per four positions: 21,120 bytes per token in bfloat16 for Qwen4-35B-A3B (10 of 40 layers). This matches the growth of a Transformers cache measured on a small model with the same layer layout; the uncompressed indexer tail of fewer than four positions is not included.
+
+LFM3-Omni (`lfm3_omni`, LiquidAI/LFM3-Omni-2B) uses its checkpoint's processor (`--trust-remote-code`) with its defaults, as in the model card: images and video frames at native resolution with each 2×2 block of 16 px patches as one token, video at 2 fps (4 to 384 frames) without its soundtrack, and audio from 128-bin mel features. On the sample files: 192 image, 11,200 video, and 313 audio tokens, matching the processor's placeholders. The processor is loaded without its LiquidCodec audio tokenizer, which only decodes generated speech and would download 140 MiB of weights. The decoder mixes `conv` layers (fixed-size state), `sliding_attention` layers (at most `sliding_window - 1` = 255 cached positions), and `full_attention` layers; the KV-cache estimate counts the last two and matches a Transformers cache measured on a small model with the same layout.
+
+WeMM-Video (`WeMMVideoForConditionalGeneration`) has `model_type` `qwen3_5` because its decoder is Qwen3.5's, so the adapter is chosen by `config.architectures`, which is checked before `model_type`. It uses the checkpoint's processor (`WeMMProcessor`, `--trust-remote-code`) with its defaults (video at 2 fps, 4 to 128 frames, with per-frame timestamps). Audio goes through a Whisper encoder: the processor puts a timestamp before each second of audio and pads each clip to the encoder's 30 s windows, so the 25 s sample costs 300 audio tokens (250 of audio and 50 of padding) plus 25 timestamps, counted as template tokens. On the sample files: 192 image, 11,200 video, and 300 audio tokens, matching the processor's placeholders. The KV-cache estimate is Qwen3.5's (full-attention layers only). Video is counted without its soundtrack (`use_audio_in_video=False`, the processor default).
+
+Gemma 4 modality support depends on the selected checkpoint and its processor. The adapter can account for image, video, and audio placeholders when the checkpoint supports them. Audio support is read from `config.audio_config`, so local paths and renamed fine-tunes work: it is set for E2B, E4B, and 12B, and null for 26B-A4B and 31B. Only a config without that attribute falls back to the model ID, with a warning. The 12B checkpoint (`model_type` `gemma4_unified`) has its own adapter: its processor merges each 3×3 block of 16 px patches before the model sees them, so each valid position row is one token (on the sample files: 266 image tokens, 32 frames × 60 video tokens, and 625 audio tokens, 25 per second).
+
+MiniCPM-o 4.5 images in a chat without video use the processor's default slicing (`max_slice_nums=9`), as `model.chat()` does in the model card's image examples: a large image is encoded as the source image plus a grid of slices, 64 tokens each (448 image tokens at 1280×720, 576 at 1920×1080, 64 for images up to about 448×448). The media properties report `slices` (the encoded pieces) and `max_slice_nums`. Versions up to 0.9.0 always used `max_slice_nums=1` and counted 64 tokens for any image.
+
+`--max-slice-nums N` (CLI: `analyze`, `compare`, `conversations`, `turns`, `sweep`, `fit`) or `Analyzer.from_pretrained(..., options={"max_slice_nums": N})` sets the slicing limit for every image and video frame, as `model.chat(max_slice_nums=N)` does. More slices cost more tokens until the image's own size limits them (about one slice per 448×448 of area); image tokens from the real processor:
+
+| Image | 1 | 2 | 4 | 6 | 9 (default) | 12 | 16 |
+|---|---|---|---|---|---|---|---|
+| 1280×720 | 64 | 192 | 256 | 448 | 448 | 448 | 448 |
+| 1920×1080 | 64 | 192 | 256 | 448 | 576 | 832 | 832 |
+| 3840×2160 | 64 | 192 | 256 | 448 | 576 | 832 | 1,024 |
+
+Other models ignore the option and add a warning to the report.
+
+MiniCPM-o 4.5 video frames are sampled the way `minicpmo-utils` 1.0.6 (`get_video_frame_audio_segments`, used by the model card) does it: one frame per started second (`ceil(duration)` frames), or 64 uniformly spaced frames for videos longer than 64 seconds. Each frame is one image with `max_slice_nums=1`, and `use_image_id=False` when the conversation contains video. Frames are decoded with PyAV, so this path does not need the `ffmpeg` executable. The `stack_frames` high-refresh mode and the `MAX_NUM_FRAMES` environment override are not modelled.
+
+The Nemotron adapter has been checked against the processor of
+`nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8` (revision `0acd4b1c`).
+Other precision variants may use different revisions of the remote processor
+and have not yet been validated.
+Nemotron 3 Nano Omni currently supports one video per request. Video files are sampled with PyAV before being passed to the model processor.
+
+This project is still pre-`1.0`; its public API and report schema may evolve.
+
+## Video sampling (`--num-frames`, `--video-fps`)
+
+By default each model's video is sampled the way its processor (or its model card's pipeline) does it. `--num-frames N` samples exactly N frames and `--video-fps F` samples F frames per second instead; they are mutually exclusive and available on `analyze`, `compare`, `conversations`, `turns`, `sweep`, and `fit` (in Python: `Analyzer.from_pretrained(model, options={"num_frames": N})` or `{"video_fps": F}`). The report records the setting and warns that the model may not have been trained with it: the counts are exact for that input, but whether the model still understands it is not something the processor can tell.
+
+Each adapter passes the setting the way its processor takes it. Checked on the real processors with a 60 s, 4 fps video (240 source frames), transformers 5.26.0:
+
+| Model | Default sampling | `--num-frames` | `--video-fps` | Notes |
+|---|---|---|---|---|
+| Gemma 4 | 32 frames at any length | ✅ (16 → 1,210 tokens, 200 → 15,010) | — ignored with a warning | The processor's fixed `num_frames=32` overrides any rate, so only a count can be set. A video needs at least as many frames as asked for. |
+| Qwen3-VL, Qwen3.5, Qwen4 | 2 fps, 4 to 768 frames | ✅ (the default `fps=2` is cleared) | ✅ | More frames than the file has are accepted and repeat frames. Qwen3.5 and Qwen4 bound the pixels of the whole video, so many frames are each smaller. |
+| Qwen3-Omni | 2 fps (the model card's pipeline; the processor alone keeps every source frame) | ✅ | ✅ | Asking for more frames than the file has is an error. |
+| LFM3-Omni | 2 fps, 4 to 384 frames | ✅ | ✅ | The pixel bound keeps tokens near 12,000–13,000 however many frames. |
+| WeMM-Video | 2 fps, 4 to 128 frames | ✅, at most 128 | ✅, at most 128 frames | |
+| MiniCPM-o 4.5 | 1 fps, at most 64 frames (spread out beyond 64 s) | ✅ (spread evenly, no cap) | ✅ (same 64-frame cap) | Frames are sampled by the adapter, as `minicpmo-utils` does; each is one 64-token image. |
+| Nemotron 3 Nano Omni | 2 fps, at most 256 frames | ✅ (spread evenly, repeated when the file has fewer) | ✅ (same 256-frame cap) | Frames are sampled by the adapter; the processor stamps them with the matching rate. |
+
+Processors that pair frames (the Qwen family, LFM3-Omni, WeMM-Video) round the count to an even number: 1 fps over a 25 s clip gives 26 frames with Qwen3-VL and 24 with Qwen3-Omni and WeMM-Video. To see how sampling changes what fits in memory, run `fit video` with and without the option ([What fits](fit.md)).
+
+## Video example
+
+```python
+from mllm_tokens import Analyzer, Message, Text, Video
+
+analyzer = Analyzer.from_pretrained("Qwen/Qwen3-VL-8B-Instruct")
+
+messages = [
+    Message.user(
+        Video("examples/assets/video_sample.mp4"),
+        Text("What happens in this video?"),
+    )
+]
+
+report = analyzer.analyze(messages)
+report.print_dict()
+```
+
+Run the repository example with:
+
+```bash
+uv run python examples/basic_video.py
+```
+
+## Qwen3-Omni example
+
+```python
+from mllm_tokens import Analyzer, Audio, Image, Message, Text
+
+analyzer = Analyzer.from_pretrained(
+    "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+)
+
+messages = [
+    Message.user(
+        Text("Listen to the recording and inspect the image."),
+        Audio("examples/assets/audio_sample.wav"),
+        Image("examples/assets/image_sample.jpg"),
+        Text("Describe the situation and relevant sounds."),
+    )
+]
+
+report = analyzer.analyze(messages)
+report.print_dict()
+```
+
+Qwen3-Omni videos are sampled at 2 fps, as in the model card's `qwen-omni-utils` pipeline. The processor's own default keeps every source frame (about 12× more tokens for a 24 fps clip, enough to exceed the context window); the per-frame pixel limits of `qwen-omni-utils` are not replicated.
+
+The Qwen3-Omni input KV-cache estimate uses the Thinker text decoder because it maintains the autoregressive multimodal context. Talker-generation memory is separate and is not included in this input-context estimate.
+
+## Gemma 4 example
+
+```python
+from mllm_tokens import Analyzer, Image, Message, Text
+
+analyzer = Analyzer.from_pretrained("google/gemma-4-e4b-it")
+
+messages = [
+    Message.user(
+        Image("examples/assets/image_sample.jpg"),
+        Text("Describe the image and identify its most important details."),
+    )
+]
+
+report = analyzer.analyze(messages)
+report.print_dict()
+```
+
+The Gemma 4 adapter applies the checkpoint's native chat template, counts supported modality placeholders in the active sequence, and derives KV-cache dimensions from `config.text_config`.
+
+## NVIDIA Nemotron example
+
+```python
+from mllm_tokens import Analyzer, Audio, Image, Message, Text, Video
+
+analyzer = Analyzer.from_pretrained(
+    "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", trust_remote_code=True
+)
+
+messages = [
+    Message.user(
+        Image("examples/assets/image_sample.jpg"),
+        Audio("examples/assets/audio_sample.wav"),
+        Video("examples/assets/video_sample.mp4"),
+        Text("Describe the image, audio, and video."),
+    )
+]
+
+report = analyzer.analyze(messages)
+report.print_dict()
+```
+The Nemotron adapter uses PyAV to sample video frames at 2 fps (up to 256 frames) and passes them to the model processor with the sampling rate, so frame timestamps in the prompt are correct. The current processor integration supports one video per request.
+
+Video placeholders need care with this checkpoint. Its tokenizer has no single `<video>` token, so the processor's output splits every frame placeholder into text fragments that the model never matches: the model scatters video embeddings into positions equal to `config.video_context_token_id`. The adapter rebuilds each frame as `num_image_token` (256) positions of that ID, which is the layout the model expects, and reports this as a warning. `video_tokens` is therefore 256 per sampled frame.
+
+The model also applies Efficient Video Sampling (EVS) after the vision encoder and drops a fixed share of video tokens (`config.video_pruning_rate`, 0.7 for this checkpoint). The retained count is deterministic and is reported as `media[i].properties["tokens_after_evs"]`; `total_tokens` and the KV-cache estimate count video tokens before EVS.
+NemotronH combines Mamba-2, attention, and MoE layers. Its KV-cache estimate includes only layers marked as attention layers in hybrid_override_pattern; recurrent Mamba state is not included.
