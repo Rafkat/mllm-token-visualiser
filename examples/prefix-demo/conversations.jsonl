@@ -1,0 +1,4 @@
+{"id": "photo", "messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": [{"type": "image", "path": "../assets/image_sample.jpg"}, {"type": "text", "text": "What is in this picture?"}]}]}
+{"id": "photo-copy", "messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": [{"type": "image", "path": "photo-copy.jpg"}, {"type": "text", "text": "What is in this picture?"}]}]}
+{"id": "other-image", "messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": [{"type": "image", "path": "other.jpg"}, {"type": "text", "text": "What is in this picture?"}]}]}
+{"id": "photo-new-question", "messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": [{"type": "image", "path": "../assets/image_sample.jpg"}, {"type": "text", "text": "How many objects are there?"}]}]}

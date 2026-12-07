@@ -24,9 +24,9 @@ The library distinguishes user text, modality positions, chat-template overhead,
 | Qwen3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented |
 | Qwen3.5 / 3.6 / 3.8 | ✅ | ✅ | ✅ | — | Implemented |
 | Qwen4 (and Qwen3.8-Flash-Next) | ✅ | ✅ | ✅ | — | Implemented (Transformers 5.26+, remote code) |
-| MiniCPM-o 4.5 | ✅ | ✅ | ✅ | ✅ | Implemented |
+| MiniCPM-o 4.5 | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | Gemma 4 | ✅ | ✅ | Checkpoint-dependent | Checkpoint-dependent | Implemented |
-| NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented |
+| NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | LiquidAI LFM3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | Tencent WeMM-Video (2B, 4B, 9B, 35B-A3B) | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 

@@ -13,11 +13,11 @@ Installing the package adds `mllm-tokens` (also available as `python -m mllm_tok
 mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct examples/assets/image_sample.jpg "What is this?"
 
 # Other formats: --format json|html|spans-csv|segments-csv, or inferred from -o
-mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct clip.mp4 "Describe." -o report.html
-mllm-tokens analyze google/gemma-4-e4b-it --system "Be brief." photo.png "Caption it." -f json
+mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct examples/assets/video_sample.mp4 "Describe." -o report.html
+mllm-tokens analyze google/gemma-4-e4b-it --system "Be brief." examples/assets/image_sample.jpg "Caption it." -f json
 
 # Several messages: role markers, or a JSON conversation (-f messages-csv for one row per message)
-mllm-tokens analyze google/gemma-4-e4b-it photo.png "What is it?" assistant: "A cat." user: "Which breed?"
+mllm-tokens analyze google/gemma-4-e4b-it examples/assets/image_sample.jpg "What is it?" assistant: "A bicycle." user: "What colour is it?"
 mllm-tokens analyze google/gemma-4-e4b-it --messages examples/assets/conversation.json
 
 # Same input, several models (table, --format json, or --format csv)
@@ -26,7 +26,7 @@ mllm-tokens compare examples/assets/video_sample.mp4 "Describe the video." \
   -m nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8 --trust-remote-code
 ```
 
-Other options: `--trust-remote-code` (MiniCPM-o and Nemotron processors), `--kv-dtype`, `--no-generation-prompt`, and `--embed-media` for HTML. With several messages, `compare` adds a "Tokens per message" table and marks each model's largest message with `*`. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
+Other options: `--trust-remote-code` (MiniCPM-o, Nemotron, LFM3-Omni, WeMM-Video, and Qwen4 processors), `--kv-dtype` ([KV-cache estimation](kv-cache.md)), `--no-generation-prompt`, `--embed-media` for HTML, and the processing options `--max-slice-nums` (MiniCPM-o image slicing), `--num-frames`, and `--video-fps` (video sampling; see [Supported models](models.md#video-sampling---num-frames---video-fps)). With several messages, `compare` adds a "Tokens per message" table and marks each model's largest message with `*`. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
 
 Output of the `compare` command above with the 25 s sample video (processor and config files only, transformers 5.26.0):
 
@@ -56,13 +56,31 @@ Nemotron's warning explains how its video placeholders are rebuilt (see [the Nem
 | `segments` | Per-content token counts with message index, content index, role, and modality |
 | `spans` | The whole active sequence as contiguous runs: `text`, `image`, `video`, `audio`, or `template`, with the source item and decoded text |
 | `media` | One entry per image/video/audio: tokens, interior overhead, placeholder groups, source-file metadata, and processor details |
-| `metadata` | Library/Transformers versions, adapter, processor class, generation-prompt flag, and KV-cache dimensions |
+| `metadata` | Library/Transformers versions, adapter, processor class, generation-prompt flag, KV-cache dimensions, and processing options used (`options`) |
 | `assumptions` | The accounting and estimation assumptions that apply to this report |
 | `warnings` | Problems detected during analysis, for example a span that could not be aligned |
 
 KV-cache values are architectural estimates. They exclude model weights, encoder activations, temporary attention buffers, framework overhead, and allocator fragmentation.
 
 ## Detailed report
+
+The snippets below use a report like this one:
+
+```python
+from mllm_tokens import Analyzer, Image, Message, Text, Video
+
+analyzer = Analyzer.from_pretrained("Qwen/Qwen3-VL-8B-Instruct")
+report = analyzer.analyze(
+    [
+        Message.system(Text("You are a concise assistant.")),
+        Message.user(
+            Image("examples/assets/image_sample.jpg"),
+            Video("examples/assets/video_sample.mp4"),
+            Text("Do the photo and the clip show the same place?"),
+        ),
+    ]
+)
+```
 
 ### Token spans
 
@@ -194,17 +212,17 @@ Largest: message 3 (user), 2,219 tokens, 69.6% of the sequence.
 Content order is preserved:
 
 ```python
-from mllm_tokens import Analyzer, Image, Message, Text
+from mllm_tokens import Analyzer, Image, Message, Text, Video
 
 analyzer = Analyzer.from_pretrained("Qwen/Qwen3-VL-8B-Instruct")
 
 messages = [
     Message.user(
-        Text("First image:"),
-        Image("examples/assets/first.jpg"),
-        Text("Second image:"),
-        Image("examples/assets/second.jpg"),
-        Text("Compare them."),
+        Text("First the photo:"),
+        Image("examples/assets/image_sample.jpg"),
+        Text("then the clip:"),
+        Video("examples/assets/video_sample.mp4"),
+        Text("Do they show the same place?"),
     )
 ]
 

@@ -12,9 +12,9 @@ Model families, how each one's processor is used, and worked examples. Counts ar
 | Qwen3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented |
 | Qwen3.5 / 3.6 / 3.8 | ✅ | ✅ | ✅ | — | Implemented |
 | Qwen4 (and Qwen3.8-Flash-Next) | ✅ | ✅ | ✅ | — | Implemented (Transformers 5.26+, remote code) |
-| MiniCPM-o 4.5 | ✅ | ✅ | ✅ | ✅ | Implemented |
+| MiniCPM-o 4.5 | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | Gemma 4 | ✅ | ✅ | Checkpoint-dependent | Checkpoint-dependent | Implemented |
-| NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented |
+| NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | LiquidAI LFM3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | Tencent WeMM-Video (2B, 4B, 9B, 35B-A3B) | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 
@@ -40,7 +40,7 @@ MiniCPM-o 4.5 images in a chat without video use the processor's default slicing
 
 Other models ignore the option and add a warning to the report.
 
-MiniCPM-o 4.5 video frames are sampled the way `minicpmo-utils` 1.0.6 (`get_video_frame_audio_segments`, used by the model card) does it: one frame per started second (`ceil(duration)` frames), or 64 uniformly spaced frames for videos longer than 64 seconds. Each frame is one image with `max_slice_nums=1`, and `use_image_id=False` when the conversation contains video. Frames are decoded with PyAV, so this path does not need the `ffmpeg` executable. The `stack_frames` high-refresh mode and the `MAX_NUM_FRAMES` environment override are not modelled.
+MiniCPM-o 4.5 video frames are sampled the way `minicpmo-utils` 1.0.6 (`get_video_frame_audio_segments`, used by the model card) does it: one frame per started second (`ceil(duration)` frames), or 64 uniformly spaced frames for videos longer than 64 seconds. Each frame is one image with `max_slice_nums=1`, and `use_image_id=False` when the conversation contains video. Frames are decoded with PyAV, so this path does not need the `ffmpeg` executable. The `stack_frames` high-refresh mode is not modelled; instead of the `MAX_NUM_FRAMES` environment override, use `--num-frames` or `--video-fps` (see [Video sampling](#video-sampling---num-frames---video-fps)).
 
 The Nemotron adapter has been checked against the processor of
 `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8` (revision `0acd4b1c`).
@@ -66,7 +66,25 @@ Each adapter passes the setting the way its processor takes it. Checked on the r
 | MiniCPM-o 4.5 | 1 fps, at most 64 frames (spread out beyond 64 s) | ✅ (spread evenly, no cap) | ✅ (same 64-frame cap) | Frames are sampled by the adapter, as `minicpmo-utils` does; each is one 64-token image. |
 | Nemotron 3 Nano Omni | 2 fps, at most 256 frames | ✅ (spread evenly, repeated when the file has fewer) | ✅ (same 256-frame cap) | Frames are sampled by the adapter; the processor stamps them with the matching rate. |
 
-Processors that pair frames (the Qwen family, LFM3-Omni, WeMM-Video) round the count to an even number: 1 fps over a 25 s clip gives 26 frames with Qwen3-VL and 24 with Qwen3-Omni and WeMM-Video. To see how sampling changes what fits in memory, run `fit video` with and without the option ([What fits](fit.md)).
+Processors that pair frames (the Qwen family, LFM3-Omni, WeMM-Video) round the count to an even number: 1 fps over a 25 s clip gives 26 frames with Qwen3-VL and 24 with Qwen3-Omni and WeMM-Video. To see how sampling changes what fits in memory, run `fit video` with and without the option ([What fits](fit.md)):
+
+```bash
+mllm-tokens analyze google/gemma-4-e4b-it examples/assets/video_sample.mp4 "Describe." --num-frames 64
+mllm-tokens fit video -m Qwen/Qwen3.5-9B -m google/gemma-4-e4b-it --memory 1GiB --num-frames 128
+```
+
+In Python:
+
+```python
+from mllm_tokens import Analyzer, Message, Text, Video
+
+analyzer = Analyzer.from_pretrained("google/gemma-4-e4b-it", options={"num_frames": 64})
+report = analyzer.analyze(
+    [Message.user(Video("examples/assets/video_sample.mp4"), Text("Describe."))]
+)
+print(report.video_tokens, report.media[0].properties["frames_sampled"])
+print(report.warnings)  # notes that the sampling is not the model's default
+```
 
 ## Video example
 
@@ -114,7 +132,7 @@ report = analyzer.analyze(messages)
 report.print_dict()
 ```
 
-Qwen3-Omni videos are sampled at 2 fps, as in the model card's `qwen-omni-utils` pipeline. The processor's own default keeps every source frame (about 12× more tokens for a 24 fps clip, enough to exceed the context window); the per-frame pixel limits of `qwen-omni-utils` are not replicated.
+Qwen3-Omni videos are sampled at 2 fps, as in the model card's `qwen-omni-utils` pipeline, unless `--num-frames` or `--video-fps` is given. The processor's own default keeps every source frame (about 12× more tokens for a 24 fps clip, enough to exceed the context window); the per-frame pixel limits of `qwen-omni-utils` are not replicated.
 
 The Qwen3-Omni input KV-cache estimate uses the Thinker text decoder because it maintains the autoregressive multimodal context. Talker-generation memory is separate and is not included in this input-context estimate.
 
@@ -159,7 +177,7 @@ messages = [
 report = analyzer.analyze(messages)
 report.print_dict()
 ```
-The Nemotron adapter uses PyAV to sample video frames at 2 fps (up to 256 frames) and passes them to the model processor with the sampling rate, so frame timestamps in the prompt are correct. The current processor integration supports one video per request.
+The Nemotron adapter uses PyAV to sample video frames at 2 fps (up to 256 frames; `--num-frames` and `--video-fps` change this) and passes them to the model processor with the sampling rate, so frame timestamps in the prompt are correct. The current processor integration supports one video per request.
 
 Video placeholders need care with this checkpoint. Its tokenizer has no single `<video>` token, so the processor's output splits every frame placeholder into text fragments that the model never matches: the model scatters video embeddings into positions equal to `config.video_context_token_id`. The adapter rebuilds each frame as `num_image_token` (256) positions of that ID, which is the layout the model expects, and reports this as a warning. `video_tokens` is therefore 256 per sampled frame.
 

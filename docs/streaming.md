@@ -20,6 +20,22 @@ Duplex mode processes one unit per second: `<unit>`, the second's frame (`<image
 - `basic`: past 8,000 tokens (`--high`), the oldest units are dropped until the cache is at most 6,000 (`--low`). The system prompt is kept.
 - `context`: past 24 units (`--max-units`), the oldest are dropped, and text they generated moves to a "previous" block of at most 500 tokens after the system prompt.
 
-With the model card's settings (1 frame per second, `max_slice_nums=1`, the "Streaming Omni Conversation." system prompt; processor and config files only), a listening second adds 79 tokens (64 image, 10 audio, 4 markers, 1 generated) and a speaking second adds 98. Without a window, the cache reaches the model's 40,960-token context after about 8.5 minutes (second 513 of the first command above, 5.6 GiB of bfloat16 KV cache). With `basic`, it saws between 6,000 and 8,000 tokens (at most 1.11 GiB). `--ref-seconds` adds a reference voice to the system prompt (10 tokens per second), as in the model card's example. Formats are `table`, `json`, `csv`, and `html` (the cache over time with the window's watermarks and the context limit, a unit's composition, and a table view). In Python: `mllm_tokens.streaming.duplex_timeline(analyzer, seconds=600)`.
+With the model card's settings (1 frame per second, `max_slice_nums=1`, the "Streaming Omni Conversation." system prompt; processor and config files only), a listening second adds 79 tokens (64 image, 10 audio, 4 markers, 1 generated) and a speaking second adds 98. Without a window, the cache reaches the model's 40,960-token context after about 8.5 minutes (second 513 of the first command above, 5.6 GiB of bfloat16 KV cache). With `basic`, it saws between 6,000 and 8,000 tokens (at most 1.11 GiB). `--ref-seconds` adds a reference voice to the system prompt (10 tokens per second), as in the model card's example. Formats are `table`, `json`, `csv`, and `html` (the cache over time with the window's watermarks and the context limit, a unit's composition, and a table view). In Python, `duplex_timeline` returns a `StreamTimeline`:
+
+```python
+from mllm_tokens.streaming import duplex_timeline
+
+timeline = duplex_timeline(
+    "openbmb/MiniCPM-o-4_5",  # or an Analyzer; loads its remote-code processor
+    seconds=600,
+    speak=[(20, 40)],
+    window="basic",
+    text={5: "What is on the table?"},
+)
+timeline.show()
+print(timeline.tokens_per_second(), timeline.tokens_per_second(speaking=True))
+print(timeline.peak_tokens, timeline.final_tokens, timeline.window_events)
+timeline.save_html("stream.html")  # or timeline.to_json(), timeline.to_csv()
+```
 
 This models the LLM cache only: the audio encoder's own streaming cache and the TTS model's cache are not included, and speaking units are counted at the cap. Only MiniCPM-o 4.5 is supported: the simulation follows its own duplex code. For chat sessions with any supported model, see Turn-by-turn growth.

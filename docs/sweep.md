@@ -13,7 +13,16 @@ mllm-tokens sweep video -m Qwen/Qwen3-Omni-30B-A3B-Instruct -m google/gemma-4-e4
 mllm-tokens sweep audio -m google/gemma-4-e4b-it -m openbmb/MiniCPM-o-4_5 --trust-remote-code -f csv
 ```
 
-Formats are `table` (default), `json`, `csv`, and `html` (line charts of tokens and KV cache with hover details and a table view), or inferred from `-o`. A model that cannot take the modality gets error points and the others continue. In Python, `mllm_tokens.sweep.sweep(models, "video", seconds=[...])` returns a `SweepResult` with the same exports.
+Formats are `table` (default), `json`, `csv`, and `html` (line charts of tokens and KV cache with hover details and a table view), or inferred from `-o`. A model that cannot take the modality gets error points and the others continue. In Python, `sweep` returns a `SweepResult` with the same exports:
+
+```python
+from mllm_tokens.sweep import sweep
+
+result = sweep(["Qwen/Qwen3-VL-8B-Instruct"], "video", seconds=[5, 30, 120])
+for point in result.points:
+    print(point.label, point.frames, point.media_tokens, point.total_tokens)
+result.save_html("video.html")  # or result.to_json(), result.to_csv()
+```
 
 Video tokens with defaults (1280×720 at 24 fps; frames sampled in parentheses; processor and config files only, transformers 5.26.0):
 

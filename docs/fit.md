@@ -12,7 +12,23 @@ mllm-tokens fit video -m google/gemma-4-e4b-it -m Qwen/Qwen3-VL-8B-Instruct --me
 mllm-tokens fit audio -m openbmb/MiniCPM-o-4_5 --trust-remote-code --memory 1GiB -f json
 ```
 
-The budget is the smallest of the model's context length (or `--context`) and the most tokens whose KV cache fits in `--memory` (for example `8GiB` or `500MB`), minus `--reserve` tokens kept free for the answer. The memory limit follows the model's layer layout (`Analyzer.kv_cache_bytes(tokens)`): sliding-window layers stop growing at their window, so Gemma 4 and LFM3-Omni hold more tokens per GiB in a long prompt than in a short one. Every count is an exact analysis of a synthetic input (`--size`, `--video-size`, and `--fps` set its shape; the synthetic video is 4 fps by default, above the sampling rate of the supported models). Images grow linearly, so a guess from one and two images is checked at the guess and one more; durations double from 1 s and are then bisected to the second. Inputs too short for a processor are skipped (Gemma 4 needs at least 32 video frames). A `+` means the search limit (`--max`: 1,024 images or 3,600 s) still fits. In Python: `mllm_tokens.fit.fit(["Qwen/Qwen3-VL-8B-Instruct"], "video", memory_bytes=2**30)`.
+The budget is the smallest of the model's context length (or `--context`) and the most tokens whose KV cache fits in `--memory` (for example `8GiB` or `500MB`), minus `--reserve` tokens kept free for the answer. The memory limit follows the model's layer layout (`Analyzer.kv_cache_bytes(tokens)`): sliding-window layers stop growing at their window, so Gemma 4 and LFM3-Omni hold more tokens per GiB in a long prompt than in a short one. Every count is an exact analysis of a synthetic input (`--size`, `--video-size`, and `--fps` set its shape; the synthetic video is 4 fps by default, above the sampling rate of the supported models). Images grow linearly, so a guess from one and two images is checked at the guess and one more; durations double from 1 s and are then bisected to the second. Inputs too short for a processor are skipped (Gemma 4 needs at least 32 video frames). A `+` means the search limit (`--max`: 1,024 images or 3,600 s) still fits. In Python:
+
+```python
+from mllm_tokens.fit import fit
+
+report = fit(
+    ["google/gemma-4-e4b-it", "Qwen/Qwen3-VL-8B-Instruct"],
+    "video",
+    memory_bytes=2**30,  # 1 GiB of KV cache
+)
+report.show()  # the table below; report.to_json() for every probe
+for result in report.results:
+    best = result.at_max
+    print(result.model_id, result.max_amount, best.frames, best.total_tokens)
+```
+
+`max_amount` is the most images or whole seconds that fit, `at_max` the analysis at that amount (frames, tokens, KV cache), and `capped_from` and `shrinking_frames` the notes about sampling below.
 
 The search assumes the prompt does not shrink as the input grows.
 
@@ -30,7 +46,19 @@ For video, the table shows the frames the model's processor samples at the longe
 ## Every adapter with a 1 GiB KV cache
 
 ```bash
-mllm-tokens fit video --memory 1GiB --trust-remote-code -m google/gemma-4-e4b-it -m Qwen/Qwen3.5-9B ...  # and so on for each model
+mllm-tokens fit video --memory 1GiB --trust-remote-code \
+  -m google/gemma-4-e4b-it \
+  -m google/gemma-4-12B-it \
+  -m google/gemma-4-31B-it \
+  -m Qwen/Qwen3-VL-8B-Instruct \
+  -m Qwen/Qwen3-Omni-30B-A3B-Instruct \
+  -m Qwen/Qwen3.5-9B \
+  -m Qwen/Qwen4-35B-A3B \
+  -m openbmb/MiniCPM-o-4_5 \
+  -m nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8 \
+  -m LiquidAI/LFM3-Omni-2B \
+  -m tencent/WeMM-Video-9B
+# the same with fit image and fit audio for the other tables
 ```
 
 1280×720 synthetic inputs, a 1 GiB KV-cache budget (bfloat16), no reserve, the search limit at 3,600 s; processor and config files only, transformers 5.26.0. "Budget" is the most tokens whose KV cache fits in 1 GiB; in every case it is below the model's context, so memory is the limit.

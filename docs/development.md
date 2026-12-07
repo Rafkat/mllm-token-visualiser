@@ -8,53 +8,71 @@ Architecture, repository layout, development workflow, and release testing.
 
 ```text
 src/mllm_tokens/
-├── __init__.py
-├── __main__.py
-├── analyzer.py
-├── cli.py
-├── display.py
-├── html_report.py
-├── inputs.py
-├── media.py
-├── registry.py
-├── report.py
-├── spans.py
-├── templates/
-│   └── report.html
+├── __init__.py          public API
+├── __main__.py          python -m mllm_tokens
+├── analyzer.py          Analyzer: loads config and processor, picks the adapter
+├── cli.py               the mllm-tokens command
+├── inputs.py            Text, Image, Video, Audio, Message
+├── report.py            TokenReport and its parts
+├── spans.py             position mapping (model-independent)
+├── media.py             file-header probing
+├── display.py           terminal views
+├── html_report.py       HTML pages
+├── notebook.py          Jupyter display
+├── conversations.py     conversation sets
+├── prefix.py            prefix-cache reuse between prompts
+├── turns.py             turn-by-turn growth
+├── streaming.py         MiniCPM-o full-duplex simulation
+├── sweep.py             token growth over size or duration
+├── fit.py               what fits a context or memory budget
+├── registry.py          adapter selection
+├── templates/           report, conversations, turns, stream, and sweep pages
 └── adapters/
-    ├── base.py
+    ├── base.py          ModelAdapter contract and shared helpers
     ├── dtype_bytes.py
-    ├── gemma4.py
+    ├── qwen_adapter.py  shared by the Qwen-style processors
+    ├── qwen3vl.py
+    ├── qwen3_5.py       Qwen3.5 / 3.6 / 3.8 and Qwen4
+    ├── qwen3omni.py
+    ├── gemma4.py        Gemma 4 and Gemma 4 12B
     ├── minicpmo45.py
     ├── nemotron.py
-    ├── qwen_adapter.py
-    ├── qwen3omni.py
-    └── qwen3vl.py
+    ├── lfm3_omni.py
+    └── wemm.py
 ```
 
-Each model family owns processor conversion and token accounting inside an adapter. Adapters report placeholder positions and processor details; `spans.py` (model-independent position mapping) and `media.py` (file-header probing) turn them into the detailed report. `Analyzer` depends on the common `ModelAdapter` contract, so model support remains additive.
+Each model family owns processor conversion and token accounting inside an adapter. Adapters report placeholder positions and processor details; `spans.py` (model-independent position mapping) and `media.py` (file-header probing) turn them into the detailed report. `Analyzer` depends on the common `ModelAdapter` contract, so model support remains additive. An adapter can load its own processor (`ModelAdapter.load_processor`, used by LFM3-Omni to skip its audio-output codec) and declare processing options (`OPTIONS`: `max_slice_nums`, `num_frames`, `video_fps`); options an adapter does not declare are ignored with a report warning.
 
-`Analyzer.from_pretrained()` selects the adapter from the checkpoint's `config.model_type`, before the processor is loaded, so local paths and renamed fine-tunes resolve correctly and unsupported models fail early. Checkpoints whose `model_type` is not recognised fall back to matching the model ID. `minicpmo` is shared by several MiniCPM-o generations, so it additionally requires `config.version == "4.5"`.
+`Analyzer.from_pretrained()` selects the adapter from the checkpoint's config before the processor is loaded, so local paths and renamed fine-tunes resolve correctly and unsupported models fail early. It checks, in order: `config.architectures`, for checkpoints that reuse another family's `model_type` (WeMM-Video says `qwen3_5`); `config.model_type`; `minicpmo` with `config.version == "4.5"`, as several MiniCPM-o generations share that type; and, when the config matches none of them, the model ID.
 
-| Adapter | `config.model_type` |
+| Adapter | Selected by |
 |---|---|
-| Qwen3-VL | `qwen3_vl`, `qwen3_vl_moe` |
-| Qwen3-Omni | `qwen3_omni_moe` |
-| MiniCPM-o 4.5 | `minicpmo` (version `4.5`) |
-| Gemma 4 | `gemma4` |
-| Gemma 4 12B | `gemma4_unified` |
-| Nemotron 3 Nano Omni | `NemotronH_Nano_Omni_Reasoning_V3` |
+| Qwen3-VL | `model_type` `qwen3_vl`, `qwen3_vl_moe` |
+| Qwen3.5, 3.6, 3.8 | `model_type` `qwen3_5`, `qwen3_5_moe` |
+| Qwen4, Qwen3.8-Flash-Next | `model_type` `qwen4`, `qwen4_moe`, `qwen4_exp` |
+| Qwen3-Omni | `model_type` `qwen3_omni_moe` |
+| MiniCPM-o 4.5 | `model_type` `minicpmo` with `version` `4.5` |
+| Gemma 4 | `model_type` `gemma4` |
+| Gemma 4 12B | `model_type` `gemma4_unified` |
+| Nemotron 3 Nano Omni | `model_type` `NemotronH_Nano_Omni_Reasoning_V3` |
+| LFM3-Omni | `model_type` `lfm3_omni` |
+| WeMM-Video | `architectures` `WeMMVideoForConditionalGeneration` |
 
 ## Repository layout
 
 ```text
 mllm-token-visualiser/
 ├── pyproject.toml
-├── README.md
+├── uv.lock
+├── README.md            overview (also the PyPI page)
+├── CHANGELOG.md
+├── docs/                one page per use
 ├── src/mllm_tokens/
-├── tests/
+├── tests/               unit tests; integration/ for real processors
+├── scripts/             record_span_fixtures.py, check_doc_examples.py
 └── examples/
-    ├── assets/
+    ├── assets/          sample image, video, audio, and conversations
+    ├── prefix-demo/     the prefix-cache example (docs/conversations.md)
     ├── basic_audio.py
     ├── basic_image.py
     ├── basic_video.py
@@ -76,9 +94,11 @@ Opt-in checks against real Hugging Face processors download processor and config
 
 ```bash
 MLLM_TOKENS_INTEGRATION=1 uv run pytest tests/integration
-# MiniCPM-o and Nemotron processors execute remote code:
+# MiniCPM-o, Nemotron, LFM3-Omni, WeMM-Video, and Qwen4 processors execute remote code:
 MLLM_TOKENS_INTEGRATION=1 MLLM_TOKENS_TRUST_REMOTE_CODE=1 uv run pytest tests/integration
 ```
+
+`scripts/check_doc_examples.py LOGDIR` runs every `bash` and `python` example in the README and `docs/` (and `examples/*.py`) and reports which fail; install and development commands are listed but not run. It downloads processor files for every documented model and writes example outputs, so run it in a disposable copy of the repository.
 
 `tests/fixtures/spans/` holds span-builder inputs recorded from real processors with `scripts/record_span_fixtures.py`; `tests/test_span_fixtures.py` replays them offline.
 
@@ -103,6 +123,8 @@ uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 
 The printed path should be inside `test_project/.venv/.../site-packages/`.
 
+Before a release, run the whole suite against the dependency versions a fresh install resolves, not only the lock file: install the built wheel into a clean environment (CPU PyTorch is enough), then run the tests from the source tree with that environment and `MLLM_TOKENS_INTEGRATION=1 MLLM_TOKENS_TRUST_REMOTE_CODE=1`. A newer Transformers release can change a processor's output; 0.7.0 shipped with a Gemma 4 regression that only appeared on a newer Transformers than the lock file's.
+
 ## Design principles
 
 - **Processor-aware:** count the sequence the model processor creates.
@@ -123,7 +145,7 @@ The printed path should be inside `test_project/.venv/.../site-packages/`.
 - [x] MiniCPM-o 4.5 adapter
 - [x] Gemma 4 adapter
 - [x] Add NVIDIA Nemotron support after selecting and validating the target multimodal checkpoint family
-- [ ] Add a separate streaming-analysis track for incremental MLLM inputs and outputs
+- [x] Add a separate streaming-analysis track for incremental MLLM inputs and outputs
 - [x] Report tokens per message across a conversation
 - [x] Statistics across many conversations and per message inside each
 - [x] Token growth curves over image size and video or audio duration
@@ -134,5 +156,8 @@ The printed path should be inside `test_project/.venv/.../site-packages/`.
 - [x] Add adapter-level unit and integration fixtures
 - [x] Add a CLI built on the library API
 - [x] Add richer terminal visualisation and export formats
-- [ ] Add further MLLM adapters
-- [ ] Stabilise the public API and publish to PyPI
+- [x] Qwen3.5 / 3.6 / 3.8, Qwen4, LFM3-Omni, and WeMM-Video adapters
+- [x] Publish to PyPI
+- [x] Context and memory budgets (`fit`) and video sampling options
+- [ ] Add further MLLM adapters (streaming-capable models next)
+- [ ] Stabilise the public API (1.0)

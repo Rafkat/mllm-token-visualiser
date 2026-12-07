@@ -14,6 +14,12 @@ Requirements, installation options, and FFmpeg setup for video and audio decodin
 
 TorchAudio 2.11 supports PyTorch 2.11 and later through PyTorch's stable ABI. TorchCodec 0.16 adds support for FFmpeg 9.
 
+Some models need more:
+
+- **Remote code.** MiniCPM-o 4.5, Nemotron 3 Nano Omni, LFM3-Omni, WeMM-Video, and Qwen4 ship their processors as code in the checkpoint; pass `--trust-remote-code` (Python: `trust_remote_code=True`). Only processor, configuration, and code files are downloaded, never weights.
+- **Qwen4 and Qwen3.8-Flash-Next** need Transformers 5.26 or newer and `pip install tiktoken xgrammar` for their processor.
+- **Qwen3-Omni** uses the optional `omni` extra (below).
+
 ## Installation
 
 Install from PyPI:
