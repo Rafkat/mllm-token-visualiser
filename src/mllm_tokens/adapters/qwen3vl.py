@@ -26,7 +26,7 @@ class Qwen3VLAdapter(QwenAdapter):
             add_generation_prompt=add_generation_prompt,
             return_dict=True,
             return_tensors="pt",
-            **self._video_processor_kwargs(normalized_messages),
+            **self._video_template_kwargs(normalized_messages),
         )
 
         segments = self._sort_segments(
