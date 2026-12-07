@@ -5,6 +5,7 @@ import pytest
 from mllm_tokens.adapters.gemma4 import Gemma4Adapter, Gemma4UnifiedAdapter
 from mllm_tokens.adapters.minicpmo45 import MiniCPMo45Adapter
 from mllm_tokens.adapters.nemotron import NemotronAdapter
+from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter
 from mllm_tokens.adapters.qwen3omni import Qwen3OmniAdapter
 from mllm_tokens.adapters.qwen3vl import Qwen3VLAdapter
 from mllm_tokens.registry import get_adapter_class, resolve_adapter_class
@@ -15,6 +16,9 @@ from mllm_tokens.registry import get_adapter_class, resolve_adapter_class
     [
         ("Qwen/Qwen3-VL-8B-Instruct", Qwen3VLAdapter),
         ("Qwen/qwen3-vl-4b-thinking", Qwen3VLAdapter),
+        ("Qwen/Qwen3.5-9B", Qwen3_5Adapter),
+        ("Qwen/Qwen3.6-35B-A3B", Qwen3_5Adapter),
+        ("Qwen/Qwen3.8-27B", Qwen3_5Adapter),
         ("Qwen/Qwen3-Omni-30B-A3B-Instruct", Qwen3OmniAdapter),
         ("qwen/qwen3-omni-test", Qwen3OmniAdapter),
         ("openbmb/MiniCPM-o-4_5", MiniCPMo45Adapter),
@@ -38,6 +42,8 @@ def test_unsupported_model() -> None:
     [
         ("qwen3_vl", Qwen3VLAdapter),
         ("qwen3_vl_moe", Qwen3VLAdapter),
+        ("qwen3_5", Qwen3_5Adapter),
+        ("qwen3_5_moe", Qwen3_5Adapter),
         ("qwen3_omni_moe", Qwen3OmniAdapter),
         ("gemma4", Gemma4Adapter),
         ("gemma4_unified", Gemma4UnifiedAdapter),
@@ -87,3 +93,16 @@ def test_resolve_adapter_class_reports_unknown_model_type() -> None:
         match=r"Unsupported model: '/models/x' \(config\.model_type='llama'\)",
     ):
         resolve_adapter_class("/models/x", config)
+
+
+def test_qwen3_5_counts_full_attention_layers_only() -> None:
+    pattern = ["linear_attention"] * 3 + ["full_attention"]
+    by_types = SimpleNamespace(num_hidden_layers=32, layer_types=pattern * 8)
+    by_interval = SimpleNamespace(
+        num_hidden_layers=40, layer_types=None, full_attention_interval=4
+    )
+    uniform = SimpleNamespace(num_hidden_layers=12)
+
+    assert Qwen3_5Adapter._num_kv_cache_layers(by_types) == 8
+    assert Qwen3_5Adapter._num_kv_cache_layers(by_interval) == 10
+    assert Qwen3_5Adapter._num_kv_cache_layers(uniform) == 12
