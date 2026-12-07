@@ -130,6 +130,29 @@ def test_gemma4_12b_counts_match_processor_placeholders() -> None:
     assert report.warnings == ()
 
 
+def test_minicpmo45_slices_large_images_like_model_chat(tmp_path) -> None:
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for MiniCPM-o")
+    import PIL.Image as PImage
+
+    analyzer = Analyzer.from_pretrained("openbmb/MiniCPM-o-4_5", trust_remote_code=True)
+    counts = {}
+    for size in [(448, 448), (1280, 720), (1920, 1080)]:
+        path = tmp_path / f"{size[0]}x{size[1]}.png"
+        PImage.new("RGB", size).save(path)
+        report = analyzer.analyze([Message.user(Image(path), Text("What is it?"))])
+        counts[size] = (report.image_tokens, report.media[0].properties["slices"])
+    with_video = analyzer.analyze([Message.user(VIDEO, Image(path))])
+
+    # The source image plus a grid of slices, 64 tokens each.
+    assert counts == {
+        (448, 448): (64, 1),
+        (1280, 720): (448, 7),
+        (1920, 1080): (576, 9),
+    }
+    assert with_video.image_tokens == 64  # max_slice_nums=1 with video
+
+
 def test_minicpmo45_samples_video_like_minicpmo_utils() -> None:
     if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
         pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for MiniCPM-o")

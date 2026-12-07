@@ -1,5 +1,6 @@
 from unittest.mock import Mock
 
+import PIL.Image as PImage
 import pytest
 import torch
 from test_nemotron import write_test_video
@@ -19,10 +20,60 @@ class ProcessorOutput(dict):
         return self[key]
 
 
+BIG = PImage.new("RGB", (2000, 1000))
+
+
+class FakeImageProcessor:
+    """Slices like MiniCPM-o: no grid when the limit is 1 or the image is small."""
+
+    slice_mode = True
+    max_slice_nums = 9
+
+    def get_sliced_grid(self, image_size, max_slice_nums, nerver_split=False):
+        width, height = image_size
+        if max_slice_nums <= 1 or width * height <= 448 * 448:
+            return None
+        return [3, 2]
+
+
+def test_minicpmo45_image_chat_uses_default_slicing() -> None:
+    processor = Mock(tokenizer=Mock(), image_processor=FakeImageProcessor())
+    # A large image: the source image and 3 x 2 slices, 4 tokens each; then
+    # a small image without slices.
+    bounds = [[4 + 6 * i, 8 + 6 * i] for i in range(7)] + [[50, 54]]
+    processor.return_value = ProcessorOutput(
+        input_ids=torch.zeros((1, 60), dtype=torch.int64),
+        attention_mask=torch.ones((1, 60), dtype=torch.int64),
+        image_bound=[torch.tensor(bounds)],
+        audio_bounds=[torch.zeros((0, 2), dtype=torch.int64)],
+    )
+    adapter = MiniCPMo45Adapter("openbmb/MiniCPM-o-4_5", processor, Mock())
+    adapter._to_minicpm_messages = Mock(
+        return_value=(
+            {"text": "prompt", "images": [BIG, PImage.new("RGB", (64, 64))]},
+            [MediaSource(0, 0, "user", "image"), MediaSource(0, 1, "user", "image")],
+            [],
+            {},
+        )
+    )
+    adapter._kv_cache_bytes_per_token = Mock(return_value=1024)
+
+    report = adapter.analyze(
+        [Message.user(Image("big.jpg"), Image("small.jpg"))], kv_cache_dtype="bfloat16"
+    )
+
+    assert processor.call_args.kwargs["max_slice_nums"] == 9
+    assert "use_image_id" not in processor.call_args.kwargs
+    assert [s.tokens for s in report.segments if s.modality == "image"] == [28, 4]
+    assert report.image_tokens == 32
+    assert report.media[0].properties == {"slices": 7, "max_slice_nums": 9}
+    assert report.media[1].properties == {"slices": 1, "max_slice_nums": 9}
+
+
 def test_minicpmo45_builds_all_modality_segments() -> None:
     tokenizer = Mock()
     tokenizer.encode.side_effect = lambda text, **_: text.split()
-    processor = Mock(tokenizer=tokenizer)
+    processor = Mock(tokenizer=tokenizer, image_processor=FakeImageProcessor())
     processor.return_value = ProcessorOutput(
         input_ids=torch.zeros((1, 50), dtype=torch.int64),
         attention_mask=torch.ones((1, 50), dtype=torch.int64),
@@ -32,7 +83,7 @@ def test_minicpmo45_builds_all_modality_segments() -> None:
     adapter = MiniCPMo45Adapter("openbmb/MiniCPM-o-4_5", processor, Mock())
     adapter._to_minicpm_messages = Mock(
         return_value=(
-            {"text": "prompt", "images": None, "audios": None},
+            {"text": "prompt", "images": [BIG] * 3},
             [
                 MediaSource(0, 1, "user", "image"),
                 MediaSource(0, 3, "user", "video"),
@@ -66,6 +117,9 @@ def test_minicpmo45_builds_all_modality_segments() -> None:
     assert report.template_tokens == 21
     # Video present: frame placeholders without image IDs, as the model card.
     assert processor.call_args.kwargs["use_image_id"] is False
+    # ... and no slicing, even for the large image.
+    assert processor.call_args.kwargs["max_slice_nums"] == 1
+    assert report.media[0].properties == {"slices": 1, "max_slice_nums": 1}
     assert report.media[-1].properties["last_frame_seconds"] == 1.0
     assert report.total_tokens == (
         report.text_tokens

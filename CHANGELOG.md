@@ -26,6 +26,15 @@ behaviour).
   `--text SECOND:TEXT` adds text sent in a second (the duplex
   `text_list` input); with `--no-video --no-audio` the stream is text alone.
 
+### Fixed
+
+- MiniCPM-o 4.5 undercounted large images: every image was processed with
+  `max_slice_nums=1`, so it counted 64 tokens at any size. Images in a chat
+  without video now use the processor's default slicing (9), as
+  `model.chat()` does: 448 image tokens at 1280×720 and 576 at 1920×1080,
+  matching the processor's placeholders. Chats with video still use
+  `max_slice_nums=1`, as the model card's video example.
+
 ## [0.9.0] - 2026-12-02
 
 ### Fixed
