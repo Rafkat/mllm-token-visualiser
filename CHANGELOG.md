@@ -28,6 +28,26 @@ behaviour).
   `qwen3_5`, so adapters can now be chosen by `config.architectures` before
   `model_type`. Audio counts per clip come from the processor's metadata,
   as each clip is split into per-second runs.
+- `fit video` shows the frames each model's processor samples at the
+  largest length that fits, and the seconds between them (`FitProbe.frames`,
+  `seconds_per_frame`). When a model's input stops growing (Gemma 4 takes
+  32 video frames at any length), a note says from which length and how
+  sparsely the longest input is seen (`FitResult.capped_from`), so a long
+  video that "fits" is not mistaken for one the model sees in full. When
+  frames get smaller as a video grows (Qwen3.5, Qwen4, and LFM3-Omni bound
+  the pixels of the whole video), a note says so, with the tokens per frame.
+- `Analyzer.kv_cache_bytes(tokens)`: the KV-cache estimate for any context
+  length, with the model's layer layout.
+
+### Fixed
+
+- `fit --memory` with sliding-window models (Gemma 4, LFM3-Omni): the
+  memory limit came from the average KV bytes per token of the first,
+  short prompt, which is higher than in a long one, so far less was said to
+  fit (Gemma 4 12B: 11 instead of 169 images of 1280×720 in 1 GiB). The
+  limit now comes from the cache size at each length.
+- `fit` errors for inputs no length of which could be analysed no longer
+  repeat the exception name.
 
 ### Changed
 

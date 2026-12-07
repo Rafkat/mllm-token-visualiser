@@ -3,9 +3,10 @@
 ``fit`` works backwards from ``sweep``: given a budget, it finds the
 largest input that fits, as a number of images of one size in one prompt,
 or seconds of video or audio. The budget is the model's context length
-(``max_position_embeddings``), a ``context`` override, or the tokens whose
-KV cache fits in ``memory_bytes``, whichever is smallest, minus ``reserve``
-tokens kept for the answer.
+(``max_position_embeddings``), a ``context`` override, or the most tokens
+whose KV cache fits in ``memory_bytes`` (from the model's layer layout, see
+``Analyzer.kv_cache_bytes``), whichever is smallest, minus ``reserve`` tokens
+kept for the answer.
 
 Each probe is an exact analysis of a synthetic input (see ``sweep``). The
 search assumes the prompt does not shrink as the input grows. Images grow
@@ -13,7 +14,8 @@ linearly, so a guess from one and two images is checked at the guess and
 one more image. For video and audio, the duration doubles from 1 s until the
 prompt no longer fits, then a bisection finds the longest whole second that
 fits. If even ``max_amount`` fits (some models cap the frames or audio they
-sample), the result says so.
+sample), the result says so. For video, each probe records the frames the
+processor sampled, which shows how sparsely a long video is seen.
 """
 
 import json
@@ -54,13 +56,26 @@ _SIZE_UNITS = {
 
 @dataclass(frozen=True, slots=True)
 class FitProbe:
-    """One exact analysis: ``amount`` images or seconds."""
+    """One exact analysis: ``amount`` images or seconds.
+
+    ``frames`` is how many video frames the processor sampled (``None`` for
+    images and audio, or when the adapter does not report it).
+    """
 
     amount: int
     total_tokens: int
     media_tokens: int
     kv_cache_bytes: int | None
     fits: bool
+    frames: int | None = None
+
+    @property
+    def seconds_per_frame(self) -> float | None:
+        return self.amount / self.frames if self.frames else None
+
+    @property
+    def tokens_per_frame(self) -> float | None:
+        return self.media_tokens / self.frames if self.frames else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +109,39 @@ class FitResult:
     @property
     def unit(self) -> str:
         return UNITS[self.modality]
+
+    @property
+    def capped_from(self) -> int | None:
+        """The shortest input from which the model takes no more of it, when
+        that is at most half of ``max_amount``: as many video frames as at
+        ``at_max`` (Gemma 4 takes 32 frames at any length), or for audio as
+        many audio tokens. Longer inputs fit only because the rest is skipped."""
+        at_max = self.at_max
+        if at_max is None or self.modality == "image":
+            return None
+        if self.modality == "video" and at_max.frames:
+            same = [p.amount for p in self.probes if p.frames == at_max.frames]
+        else:
+            same = [
+                p.amount for p in self.probes if p.media_tokens == at_max.media_tokens
+            ]
+        first = min((a for a in same if a <= self.max_amount), default=None)
+        return first if first is not None and 2 * first <= self.max_amount else None
+
+    @property
+    def shrinking_frames(self) -> tuple[FitProbe, FitProbe] | None:
+        """The first probe and ``at_max`` when a frame takes less than half as
+        many tokens at ``at_max``: the processor bounds the pixels of the
+        whole video (Qwen3.5's video ``size.longest_edge``), so a longer video
+        gets more frames at a lower resolution."""
+        first, last = (self.probes[0] if self.probes else None), self.at_max
+        if self.modality != "video" or first is None or last is None:
+            return None
+        if not (first.tokens_per_frame and last.tokens_per_frame):
+            return None
+        if 2 * last.tokens_per_frame < first.tokens_per_frame:
+            return first, last
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,9 +254,10 @@ def fit(
                     on_probe=on_probe,
                 )
             except Exception as error:  # noqa: BLE001 - reported per model
-                result = FitResult(
-                    model_id, modality, error=f"{type(error).__name__}: {error}"
-                )
+                message = str(error)  # an _AnalysisError names its cause
+                if not isinstance(error, _AnalysisError):
+                    message = f"{type(error).__name__}: {message}"
+                result = FitResult(model_id, modality, error=message)
             results.append(result)
     return FitReport(modality, tuple(results), settings)
 
@@ -275,9 +324,9 @@ def _fit_one(
             if isinstance(limit_tokens, int):
                 budget["context"] = limit_tokens
             if memory_bytes is not None:
-                if not state["per_token"]:
-                    raise ValueError("no KV-cache size per token for a memory budget")
-                budget["memory"] = memory_bytes // state["per_token"]
+                budget["memory"] = _memory_tokens(
+                    analyzer, memory_bytes, state["per_token"], kv_cache_dtype
+                )
             if not budget:
                 raise ValueError("unknown context length: give a context or memory")
             state["budget"] = min(budget.values()) - reserve
@@ -288,6 +337,7 @@ def _fit_one(
             report.tokens_by_kind()[modality],
             report.kv_cache_bytes,
             total <= state["budget"],
+            _frames(report) if modality == "video" else None,
         )
         probes[amount] = result
         if on_probe is not None:
@@ -303,7 +353,7 @@ def _fit_one(
             break
         except _AnalysisError as error:
             if start >= limit:
-                raise ValueError(str(error)) from None
+                raise
             shorter_error = str(error)
             start = min(limit, start * 2)
     best = _search(
@@ -376,6 +426,49 @@ def _search(
         else:
             high = middle
     return low
+
+
+def _memory_tokens(
+    analyzer: Any, memory_bytes: int, per_token: int | None, dtype: str
+) -> int:
+    """The most context positions whose KV cache fits in ``memory_bytes``.
+
+    With the analyzer's ``kv_cache_bytes`` this follows the model's layer
+    layout: sliding-window layers stop growing at their window, so an average
+    per token taken from one prompt would understate longer ones. Otherwise
+    the cache is taken to grow by ``per_token`` bytes per position.
+    """
+    size = getattr(analyzer, "kv_cache_bytes", None)
+    if callable(size) and size(1, dtype):
+        if size(1, dtype) > memory_bytes:
+            return 0
+        low, high = 1, 2
+        while size(high, dtype) <= memory_bytes:
+            low, high = high, high * 2
+            if high > 2**40:  # the cache stops growing: no memory limit
+                return low
+        while high - low > 1:
+            middle = (low + high) // 2
+            if size(middle, dtype) <= memory_bytes:
+                low = middle
+            else:
+                high = middle
+        return low
+    if not per_token:
+        raise ValueError("no KV-cache size per token for a memory budget")
+    return memory_bytes // per_token
+
+
+def _frames(report: Any) -> int | None:
+    """Video frames sampled across the report's media, if the adapter says."""
+    counts = [
+        detail.properties.get("frames_sampled")
+        for detail in getattr(report, "media", ())
+        if detail.modality == "video"
+    ]
+    if not counts or not all(isinstance(n, int) for n in counts):
+        return None
+    return sum(counts)
 
 
 class _AnalysisError(Exception):
