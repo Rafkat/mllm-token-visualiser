@@ -3,6 +3,7 @@ from typing import Any
 
 from mllm_tokens.adapters.base import ModelAdapter
 from mllm_tokens.adapters.gemma4 import Gemma4Adapter, Gemma4UnifiedAdapter
+from mllm_tokens.adapters.lfm3_omni import Lfm3OmniAdapter
 from mllm_tokens.adapters.minicpmo45 import MiniCPMo45Adapter
 from mllm_tokens.adapters.nemotron import NemotronAdapter
 from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter, Qwen4Adapter
@@ -25,6 +26,7 @@ MODEL_TYPE_ADAPTERS: dict[str, type[ModelAdapter]] = {
     "gemma4": Gemma4Adapter,
     "gemma4_unified": Gemma4UnifiedAdapter,
     "NemotronH_Nano_Omni_Reasoning_V3": NemotronAdapter,
+    "lfm3_omni": Lfm3OmniAdapter,
 }
 
 # ``minicpmo`` is shared by several MiniCPM-o generations. Only the version
@@ -54,6 +56,8 @@ def get_adapter_class(model_id: str) -> type[ModelAdapter]:
         return Gemma4Adapter
     elif "nemotron-3-nano-omni" in normalized:
         return NemotronAdapter
+    elif "lfm3-omni" in normalized:
+        return Lfm3OmniAdapter
 
     raise ValueError(f"Unsupported model: {model_id!r}. No matching adapter was found.")
 

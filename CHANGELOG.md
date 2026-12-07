@@ -17,6 +17,12 @@ behaviour).
   Transformers 5.26+. Qwen4's processor is remote code and needs `tiktoken`
   and `xgrammar`. The KV-cache estimate counts the `indexed_attention`
   layers' keys and values plus the indexer's compressed keys.
+- LiquidAI LFM3-Omni (`lfm3_omni`): text, images, video, and audio through
+  the checkpoint's processor (remote code), loaded without its audio-output
+  codec so no weights are downloaded. The KV-cache estimate counts
+  full-attention layers and sliding-attention layers up to their window.
+- Adapters can load their processor themselves (`ModelAdapter.load_processor`;
+  `None` keeps `AutoProcessor`).
 
 ### Changed
 

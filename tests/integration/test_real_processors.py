@@ -36,6 +36,7 @@ CASES = [
     ("google/gemma-4-12B-it", False, [IMAGE, AUDIO, VIDEO]),
     ("openbmb/MiniCPM-o-4_5", True, [IMAGE, AUDIO, VIDEO]),
     ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", True, [IMAGE, AUDIO]),
+    ("LiquidAI/LFM3-Omni-2B", True, [IMAGE, AUDIO, VIDEO]),
 ]
 
 
@@ -228,6 +229,37 @@ def test_qwen4_counts_like_its_processor() -> None:
     # plus 10 x 128 x 2 bytes of indexer keys per 4 positions.
     assert report.kv_cache_bytes_per_token == 20_480 + 640
     assert report.metadata["max_position_embeddings"] == 1_048_576
+    assert report.warnings == ()
+
+
+def test_lfm3_omni_counts_like_its_processor() -> None:
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for LFM3-Omni")
+
+    analyzer = Analyzer.from_pretrained("LiquidAI/LFM3-Omni-2B", trust_remote_code=True)
+    processor = analyzer._adapter.processor
+    config = analyzer._adapter.config
+    report = analyzer.analyze([Message.user(IMAGE, VIDEO, AUDIO, Text("Describe."))])
+    content = [
+        {"type": "image", "path": str(IMAGE.path)},
+        {"type": "video", "path": str(VIDEO.path)},
+        {"type": "audio", "path": str(AUDIO.path)},
+        {"type": "text", "text": "Describe."},
+    ]
+    ids = processor.apply_chat_template(
+        [{"role": "user", "content": content}],
+        tokenize=True,
+        add_generation_prompt=True,
+        return_dict=True,
+        return_tensors="pt",
+    )["input_ids"][0].tolist()
+
+    # No audio-output codec (and none of its weights) is loaded.
+    assert getattr(processor, "audio_tokenizer", None) is None
+    assert report.total_tokens == len(ids)
+    assert report.image_tokens == ids.count(config.image_token_id) == 192
+    assert report.video_tokens == ids.count(config.video_token_id) == 11_200
+    assert report.audio_tokens == ids.count(config.audio_token_id) == 313
     assert report.warnings == ()
 
 

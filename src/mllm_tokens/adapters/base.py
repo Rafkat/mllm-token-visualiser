@@ -28,6 +28,17 @@ class ModelAdapter(ABC):
     # Processing options this adapter accepts (see ``Analyzer.from_pretrained``).
     OPTIONS: tuple[str, ...] = ()
 
+    @classmethod
+    def load_processor(
+        cls, model_id: str, *, trust_remote_code: bool = False, **kwargs: Any
+    ) -> Any:
+        """Load the processor, or return ``None`` for ``AutoProcessor``.
+
+        Adapters override this when the default loads more than token
+        counting needs, such as an audio-output codec with weights.
+        """
+        return None
+
     def __init__(
         self,
         model_id: str,
