@@ -1,6 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 from transformers import AutoConfig, AutoProcessor
 
@@ -21,8 +22,20 @@ class Analyzer:
 
     @classmethod
     def from_pretrained(
-        cls, model_id: str, *, trust_remote_code: bool = False, **processor_kwargs
+        cls,
+        model_id: str,
+        *,
+        trust_remote_code: bool = False,
+        options: Mapping[str, Any] | None = None,
+        **processor_kwargs,
     ) -> Self:
+        """Load the config and processor of ``model_id`` (no weights).
+
+        ``options`` are processing settings for model families that have them,
+        such as ``{"max_slice_nums": 4}`` for MiniCPM-o's image slicing. An
+        option the model does not use is ignored with a report warning.
+        ``processor_kwargs`` go to ``AutoProcessor.from_pretrained``.
+        """
         config = AutoConfig.from_pretrained(
             model_id, trust_remote_code=trust_remote_code
         )
@@ -38,6 +51,7 @@ class Analyzer:
             model_id=model_id,
             processor=processor,
             config=config,
+            options=dict(options or {}),
         )
 
         return cls(adapter)
@@ -49,11 +63,12 @@ class Analyzer:
         add_generation_prompt: bool = True,
         kv_cache_dtype: str = "bfloat16",
     ) -> TokenReport:
-        return self._adapter.analyze(
+        report = self._adapter.analyze(
             messages,
             add_generation_prompt=add_generation_prompt,
             kv_cache_dtype=kv_cache_dtype,
         )
+        return _with_options(report, self._adapter)
 
     def analyze_prompt(
         self,
@@ -97,3 +112,23 @@ def analyze(
         add_generation_prompt=add_generation_prompt,
         kv_cache_dtype=kv_cache_dtype,
     )
+
+
+def _with_options(report: TokenReport, adapter: Any) -> TokenReport:
+    """Record the adapter's options in the report, and warn about ignored ones."""
+    options = getattr(adapter, "options", None)
+    ignored = getattr(adapter, "ignored_options", None)
+    options = options if isinstance(options, dict) else {}
+    ignored = ignored if isinstance(ignored, tuple) else ()
+    if not options and not ignored:
+        return report
+    metadata = dict(report.metadata)
+    if options:
+        metadata["options"] = dict(options)
+    warnings = tuple(report.warnings)
+    if ignored:
+        warnings += (
+            f"Option(s) {', '.join(ignored)} do not apply to "
+            f"{type(adapter).__name__} and were ignored.",
+        )
+    return replace(report, metadata=metadata, warnings=warnings)

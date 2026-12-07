@@ -44,6 +44,11 @@ behaviour).
 - Notebook display: `TokenReport`, `ConversationSetReport`, `TurnGrowth`,
   `StreamTimeline`, and `SweepResult` show their HTML page inline in Jupyter
   (`_repr_html_`, in an `iframe`).
+- `--max-slice-nums N` and `Analyzer.from_pretrained(..., options=...)`:
+  MiniCPM-o's image slicing limit, for every image and frame (as
+  `model.chat(max_slice_nums=N)`). Adapters declare the options they use;
+  other models ignore them with a report warning, and reports record the
+  options in `metadata["options"]`.
 
 ### Fixed
 

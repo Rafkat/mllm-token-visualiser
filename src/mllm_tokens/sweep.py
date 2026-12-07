@@ -166,6 +166,7 @@ def sweep(
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
     workdir: str | Path | None = None,
+    options: dict[str, Any] | None = None,
     load_analyzer: Callable[..., Any] | None = None,
     on_point: Callable[[SweepPoint], None] | None = None,
 ) -> SweepResult:
@@ -203,7 +204,11 @@ def sweep(
         for model_id in models:
             message = None
             try:
-                analyzer = load_analyzer(model_id, trust_remote_code=trust_remote_code)
+                analyzer = load_analyzer(
+                    model_id,
+                    trust_remote_code=trust_remote_code,
+                    **({"options": options} if options else {}),
+                )
             except Exception as error:  # noqa: BLE001 - reported per point
                 message = f"{type(error).__name__}: {error}"
                 analyzer = None

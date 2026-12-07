@@ -146,6 +146,7 @@ def fit(
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
     workdir: str | Path | None = None,
+    options: dict[str, Any] | None = None,
     load_analyzer: Callable[..., Any] | None = None,
     on_probe: Callable[[str, FitProbe], None] | None = None,
 ) -> FitReport:
@@ -186,7 +187,11 @@ def fit(
         media = _MediaMaker(folder, modality, size, video_size, fps)
         for model_id in models:
             try:
-                analyzer = load_analyzer(model_id, trust_remote_code=trust_remote_code)
+                analyzer = load_analyzer(
+                    model_id,
+                    trust_remote_code=trust_remote_code,
+                    **({"options": options} if options else {}),
+                )
                 result = _fit_one(
                     analyzer,
                     model_id,

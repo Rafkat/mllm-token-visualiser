@@ -20,13 +20,19 @@ MAX_NUM_FRAMES = 64
 
 
 class MiniCPMo45Adapter(ModelAdapter):
+    # max_slice_nums: as model.chat(max_slice_nums=...), for every image and
+    # video frame; without it, the defaults below apply.
+    OPTIONS = ("max_slice_nums",)
+
     ASSUMPTIONS = (
         "Images in a chat without video use the processor's default "
         "max_slice_nums (9 in MiniCPM-o 4.5's preprocessor_config.json), as "
         "model.chat() does when it is not given one (the model card's image "
         "chat examples): a large image is encoded as the source image plus a "
         "grid of slices, 64 tokens each. With video present, every image and "
-        "frame uses max_slice_nums=1, as in the model card's video example.",
+        "frame uses max_slice_nums=1, as in the model card's video example. "
+        "The max_slice_nums option overrides both, for every image and frame, "
+        "as model.chat(max_slice_nums=...) does.",
         f"Videos are sampled like minicpmo-utils 1.0.6: {VIDEO_SAMPLE_FPS:g} frame "
         f"per second (ceil(duration) frames), or {MAX_NUM_FRAMES} uniformly "
         f"spaced frames for videos longer than {MAX_NUM_FRAMES} s. Each frame is "
@@ -52,7 +58,12 @@ class MiniCPMo45Adapter(ModelAdapter):
         # max_slice_nums=1; image-only chats keep the processor defaults
         # (use_image_id True, max_slice_nums from the image processor).
         image_id_kwargs = {"use_image_id": False} if frame_times else {}
-        max_slice_nums = 1 if frame_times else self._default_max_slice_nums()
+        max_slice_nums = self.options.get("max_slice_nums") or (
+            1 if frame_times else self._default_max_slice_nums()
+        )
+        if int(max_slice_nums) < 1:
+            raise ValueError("max_slice_nums must be at least 1")
+        max_slice_nums = int(max_slice_nums)
         inputs = self.processor(
             **minicpm_messages,
             max_slice_nums=max_slice_nums,

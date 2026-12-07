@@ -33,7 +33,51 @@ class FakeImageProcessor:
         width, height = image_size
         if max_slice_nums <= 1 or width * height <= 448 * 448:
             return None
-        return [3, 2]
+        return [3, 2] if max_slice_nums >= 6 else [max_slice_nums, 1]
+
+
+def sliced_adapter(options, images, sources, frame_times, pieces):
+    processor = Mock(tokenizer=Mock(), image_processor=FakeImageProcessor())
+    bounds = [[4 + 6 * i, 8 + 6 * i] for i in range(pieces)]
+    processor.return_value = ProcessorOutput(
+        input_ids=torch.zeros((1, 6 * pieces + 10), dtype=torch.int64),
+        attention_mask=torch.ones((1, 6 * pieces + 10), dtype=torch.int64),
+        image_bound=[torch.tensor(bounds)],
+        audio_bounds=[torch.zeros((0, 2), dtype=torch.int64)],
+    )
+    adapter = MiniCPMo45Adapter("openbmb/MiniCPM-o-4_5", processor, Mock(), options)
+    adapter._to_minicpm_messages = Mock(
+        return_value=({"text": "prompt", "images": images}, sources, [], frame_times)
+    )
+    adapter._kv_cache_bytes_per_token = Mock(return_value=1024)
+    return adapter, processor
+
+
+def test_minicpmo45_max_slice_nums_option() -> None:
+    image = MediaSource(0, 0, "user", "image")
+    counts = {}
+    for limit in (1, 2, 4):
+        adapter, processor = sliced_adapter(
+            {"max_slice_nums": limit}, [BIG], [image], {}, 1 + (limit > 1) * limit
+        )
+        report = adapter.analyze([Message.user(Image("big.jpg"))])
+        assert processor.call_args.kwargs["max_slice_nums"] == limit
+        counts[limit] = report.image_tokens
+
+    # More slices, more tokens: the source image plus 0, 2, or 4 slices.
+    assert counts == {1: 4, 2: 12, 4: 20}
+
+
+def test_minicpmo45_option_applies_to_video_frames() -> None:
+    frame = MediaSource(0, 0, "user", "video")
+    small = PImage.new("RGB", (64, 64))
+    adapter, processor = sliced_adapter(
+        {"max_slice_nums": 4}, [small, small], [frame, frame], {(0, 0): [0.0, 1.0]}, 2
+    )
+
+    adapter.analyze([Message.user(Video("clip.mp4"))])
+
+    assert processor.call_args.kwargs["max_slice_nums"] == 4
 
 
 def test_minicpmo45_image_chat_uses_default_slicing() -> None:
