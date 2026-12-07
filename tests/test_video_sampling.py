@@ -44,6 +44,11 @@ def test_each_family_maps_the_options_to_its_processor() -> None:
     assert omni_default._video_sampling_kwargs(VIDEO_CHAT) == {
         "processor_kwargs": {"do_sample_frames": True, "fps": 2.0}
     }
+    # apply_chat_template takes them in processor_kwargs, except WeMM's.
+    assert qwen._video_template_kwargs(VIDEO_CHAT) == {
+        "processor_kwargs": {"num_frames": 16, "fps": None}
+    }
+    assert wemm._video_template_kwargs(VIDEO_CHAT) == {"fps": 1.0}
     # Nothing is passed without video, or without the options.
     assert qwen._video_processor_kwargs(TEXT_CHAT) == {}
     assert omni._video_sampling_kwargs(TEXT_CHAT) == {}

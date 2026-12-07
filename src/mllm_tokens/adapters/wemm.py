@@ -26,6 +26,11 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
         "default).",
     )
 
+    def _video_template_kwargs(self, messages):
+        # WeMMProcessor (remote code) takes processor arguments directly and
+        # rejects processor_kwargs.
+        return self._video_processor_kwargs(messages)
+
     def analyze(
         self,
         messages: list[Message],
@@ -41,7 +46,7 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
             add_generation_prompt=add_generation_prompt,
             return_dict=True,
             return_tensors="pt",
-            **self._video_processor_kwargs(normalized_messages),
+            **self._video_template_kwargs(normalized_messages),
         )
 
         input_ids = inputs["input_ids"]

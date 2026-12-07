@@ -85,6 +85,12 @@ class ModelAdapter(ABC):
             return {}
         return {"num_frames": num_frames} if num_frames is not None else {"fps": fps}
 
+    def _video_template_kwargs(self, messages: Sequence[Any]) -> dict[str, Any]:
+        """``apply_chat_template`` keyword arguments for the sampling options:
+        Transformers takes processor arguments in ``processor_kwargs``."""
+        kwargs = self._video_processor_kwargs(messages)
+        return {"processor_kwargs": kwargs} if kwargs else {}
+
     @abstractmethod
     def analyze(
         self,
