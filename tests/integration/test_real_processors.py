@@ -38,6 +38,9 @@ CASES = [
     ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", True, [IMAGE, AUDIO]),
     ("LiquidAI/LFM3-Omni-2B", True, [IMAGE, AUDIO, VIDEO]),
     ("tencent/WeMM-Video-2B", True, [IMAGE, AUDIO, VIDEO]),
+    ("jdopensource/JoyAI-VL-Interaction", False, [IMAGE, VIDEO]),
+    ("MuyeHuang/DuplexOmni", False, [IMAGE, AUDIO, VIDEO]),
+    ("internlm/Sage-Interaction", True, [IMAGE, AUDIO, VIDEO]),
 ]
 
 
@@ -347,6 +350,59 @@ def test_gemma4_turns_cache_reuse(model_id, breaks, dropped) -> None:
     assert growth.generated_tokens == 27
     # Without breaks, the final cache is the final prompt.
     assert growth.final.total_tokens == (3_186 if not breaks else 3_190)
+
+
+@pytest.mark.parametrize(
+    ("model_id", "base_id", "remote_code", "media"),
+    [
+        (
+            "jdopensource/JoyAI-VL-Interaction",
+            "Qwen/Qwen3-VL-8B-Instruct",
+            False,
+            [IMAGE, VIDEO],
+        ),
+        (
+            "MuyeHuang/DuplexOmni",
+            "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+            False,
+            [IMAGE, AUDIO, VIDEO],
+        ),
+        (
+            "internlm/Sage-Interaction",
+            "openbmb/MiniCPM-o-4_5",
+            True,
+            [IMAGE, AUDIO, VIDEO],
+        ),
+    ],
+)
+def test_interaction_models_count_media_as_their_base(
+    model_id, base_id, remote_code, media
+) -> None:
+    if remote_code and os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+
+    def media_tokens(model):
+        analyzer = Analyzer.from_pretrained(model, trust_remote_code=remote_code)
+        report = analyzer.analyze([Message.user(*media, Text("Describe."))])
+        return [(detail.modality, detail.tokens) for detail in report.media]
+
+    assert media_tokens(model_id) == media_tokens(base_id)
+
+
+def test_sage_interaction_duplex_stream_matches_minicpmo() -> None:
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+    from mllm_tokens.streaming import duplex_timeline
+
+    def units(model):
+        timeline = duplex_timeline(
+            model, seconds=30, speak=[(10, 20)], trust_remote_code=True
+        )
+        return [(unit.unit_tokens, unit.cache_tokens) for unit in timeline.units]
+
+    sage = units("internlm/Sage-Interaction")
+    assert sage == units("openbmb/MiniCPM-o-4_5")
+    assert sage[1][0] == 79 and sage[15][0] == 98
 
 
 def test_minicpmo45_duplex_stream_units() -> None:

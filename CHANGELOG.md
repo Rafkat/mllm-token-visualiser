@@ -9,6 +9,14 @@ behaviour).
 
 ### Added
 
+- Three real-time interaction models, checked on their processors:
+  JoyAI-VL-Interaction (Qwen3-VL based), DuplexOmni (Qwen3-Omni based), and
+  Sage-Interaction (MiniCPM-o 4.5 based, remote code). They keep their base
+  model's processor, so prompts count as the base model's (same image,
+  video, and audio counts on the sample files). `stream` accepts
+  Sage-Interaction, whose duplex code is MiniCPM-o 4.5's (same timeline).
+  JoyAI's per-second request loop and DuplexOmni's serving stack are not
+  modelled.
 - `scripts/frame_count_check.py`: checks with model weights whether a model
   still reads a video sampled with `num_frames` (synthetic digit videos,
   scored by in-order recall), and that each count equals the model's real

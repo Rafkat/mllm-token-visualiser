@@ -489,7 +489,10 @@ def turns(
 @app.command()
 def stream(
     model: Annotated[
-        str, typer.Argument(help="MiniCPM-o 4.5 model ID or path.")
+        str,
+        typer.Argument(
+            help="MiniCPM-o 4.5 (or Sage-Interaction, built on it) model ID or path."
+        ),
     ] = "openbmb/MiniCPM-o-4_5",
     media: Annotated[
         Path | None,

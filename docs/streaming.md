@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Project README](../README.md)
 
-A second-by-second simulation of MiniCPM-o 4.5's full-duplex live mode.
+A second-by-second simulation of MiniCPM-o 4.5's full-duplex live mode (also Sage-Interaction's, which is built on it and keeps its duplex code: `mllm-tokens stream internlm/Sage-Interaction`).
 
 `mllm-tokens stream` simulates the LLM KV cache of MiniCPM-o 4.5's full-duplex live mode (`model.as_duplex()`), second by second:
 

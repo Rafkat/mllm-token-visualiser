@@ -508,7 +508,10 @@ def _minicpmo_adapter(model: Any, trust_remote_code: bool) -> Any:
     adapter = getattr(model, "_adapter", model)
     if not isinstance(adapter, MiniCPMo45Adapter):
         name = getattr(adapter, "model_id", type(adapter).__name__)
-        raise ValueError(f"streaming timelines support MiniCPM-o 4.5 only, not {name}")
+        raise ValueError(
+            "streaming timelines support MiniCPM-o 4.5 and models built on it "
+            f"(Sage-Interaction) only, not {name}"
+        )
     return adapter
 
 

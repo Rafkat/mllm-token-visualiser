@@ -231,7 +231,7 @@ def test_text_validation_and_context_window() -> None:
 def test_duplex_rejects_other_models_and_empty_streams() -> None:
     other = SimpleNamespace(_adapter=SimpleNamespace(model_id="Qwen/Qwen3-VL"))
 
-    with pytest.raises(ValueError, match="MiniCPM-o 4.5 only, not Qwen/Qwen3-VL"):
+    with pytest.raises(ValueError, match=r"Interaction\) only, not Qwen/Qwen3-VL"):
         duplex_timeline(other, seconds=1)
     with pytest.raises(ValueError, match="positive duration"):
         duplex_timeline(fake_adapter())
