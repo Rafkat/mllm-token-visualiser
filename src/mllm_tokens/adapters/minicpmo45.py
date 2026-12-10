@@ -7,8 +7,9 @@ import numpy as np
 import PIL.Image as PImage
 import torch
 
-from mllm_tokens.adapters.base import MediaSource, ModelAdapter
+from mllm_tokens.adapters.base import SOUNDTRACK_OPTION, MediaSource, ModelAdapter
 from mllm_tokens.inputs import Message
+from mllm_tokens.media import load_soundtrack
 from mllm_tokens.report import TokenReport, TokenSegment
 
 # Frame sampling of minicpmo-utils 1.0.6 ``get_video_frame_audio_segments``
@@ -17,6 +18,7 @@ from mllm_tokens.report import TokenReport, TokenSegment
 # the video is longer than MAX_NUM_FRAMES seconds.
 VIDEO_SAMPLE_FPS = 1.0
 MAX_NUM_FRAMES = 64
+AUDIO_SAMPLE_RATE = 16000
 
 
 class MiniCPMo45Adapter(ModelAdapter):
@@ -25,7 +27,9 @@ class MiniCPMo45Adapter(ModelAdapter):
     # num_frames / video_fps replace minicpmo-utils' sampling (1 fps, at most
     # 64 frames): an exact count spread over the video, or another rate with
     # the same 64-frame cap.
-    OPTIONS = ("max_slice_nums", "num_frames", "video_fps")
+    # soundtrack: each frame is followed by its share of the video's audio,
+    # as in the model card's omni chat (model.chat(omni_mode=True)).
+    OPTIONS = ("max_slice_nums", "num_frames", "video_fps", SOUNDTRACK_OPTION)
 
     ASSUMPTIONS = (
         "Images in a chat without video use the processor's default "
@@ -42,6 +46,11 @@ class MiniCPMo45Adapter(ModelAdapter):
         "one image; with video present, use_image_id=False as in the model "
         "card's video example. MAX_NUM_FRAMES overrides from the environment "
         "and the stack_frames high-refresh mode are not modelled.",
+        "With the soundtrack option, videos follow the model card's omni chat: "
+        "get_video_frame_audio_segments cuts the audio track at the frame "
+        "times (the last piece runs to the end, at least 0.1 s), each frame "
+        "is followed by its piece, items are joined without separators "
+        "(omni_mode=True), and image ids keep the processor default.",
     )
 
     def analyze(
@@ -53,14 +62,20 @@ class MiniCPMo45Adapter(ModelAdapter):
     ) -> TokenReport:
         normalized_messages = self._normalize_messages(messages)
 
+        soundtracks, soundtrack_warnings = self._soundtrack_keys(messages)
         minicpm_messages, visual_sources, audio_sources, frame_times = (
-            self._to_minicpm_messages(normalized_messages, add_generation_prompt)
+            self._to_minicpm_messages(
+                normalized_messages, add_generation_prompt, soundtracks=soundtracks
+            )
         )
 
         # The model card's video chat passes use_image_id=False and
         # max_slice_nums=1; image-only chats keep the processor defaults
-        # (use_image_id True, max_slice_nums from the image processor).
-        image_id_kwargs = {"use_image_id": False} if frame_times else {}
+        # (use_image_id True, max_slice_nums from the image processor). Its
+        # omni chat (video with soundtrack) keeps the use_image_id default.
+        image_id_kwargs = (
+            {"use_image_id": False} if frame_times and not soundtracks else {}
+        )
         max_slice_nums = self.options.get("max_slice_nums") or (
             1 if frame_times else self._default_max_slice_nums()
         )
@@ -114,6 +129,7 @@ class MiniCPMo45Adapter(ModelAdapter):
                 visual_sources, frame_times, max_slice_nums, self._video_sampling()
             ),
             add_generation_prompt=add_generation_prompt,
+            warnings=soundtrack_warnings,
         )
 
     def _to_minicpm_messages(
@@ -123,6 +139,7 @@ class MiniCPMo45Adapter(ModelAdapter):
         enable_thinking: bool = False,
         omni: bool = True,
         use_tts_template: bool = False,
+        soundtracks: set[tuple[int, int]] | frozenset = frozenset(),
     ) -> tuple[
         dict[str, Any],
         list[MediaSource],
@@ -174,16 +191,32 @@ class MiniCPMo45Adapter(ModelAdapter):
                         c["video"], num_frames=num_frames, fps=fps
                     )
                     frame_times[(message_index, content_index)] = times
-                    cur_msgs.append("<image>./</image>" * len(video_segments))
                     images.extend(video_segments)
                     visual_sources.extend(
                         MediaSource(**source_kwargs, modality="video")
                         for _ in video_segments
                     )
+                    if (message_index, content_index) not in soundtracks:
+                        cur_msgs.append("<image>./</image>" * len(video_segments))
+                        continue
+                    pieces = soundtrack_pieces(
+                        load_soundtrack(c["video"], AUDIO_SAMPLE_RATE),
+                        times,
+                        video_duration(c["video"]),
+                    )
+                    for piece in pieces:
+                        cur_msgs += ["<image>./</image>", "<audio>./</audio>"]
+                        audios.append(piece)
+                        audio_sources.append(
+                            MediaSource(**source_kwargs, modality="audio")
+                        )
+                    use_tts_template = True
                 else:
                     raise ValueError(f"Unknown message type: {c['type']}")
 
-            message["content"] = "\n".join(cur_msgs) if omni else "".join(cur_msgs)
+            # model.chat joins items with newlines, or without in omni_mode.
+            joined = omni and not soundtracks
+            message["content"] = "\n".join(cur_msgs) if joined else "".join(cur_msgs)
 
         text = self.processor.tokenizer.apply_chat_template(
             messages,
@@ -343,6 +376,40 @@ class MiniCPMo45Adapter(ModelAdapter):
             )
             for source, tokens in token_counts.items()
         )
+
+
+def video_duration(video_path: str | Path) -> float:
+    """Frame count / average fps, the duration minicpmo-utils uses."""
+    import av
+
+    with av.open(str(video_path)) as container:
+        stream = container.streams.video[0]
+        rate = stream.average_rate or stream.base_rate
+        total = stream.frames or sum(
+            1 for packet in container.demux(stream) if packet.size
+        )
+    if not rate or total <= 0:
+        raise ValueError(f"Cannot read frame rate or frame count: {video_path}")
+    return total / float(rate)
+
+
+def soundtrack_pieces(
+    audio: np.ndarray, times: list[float], duration: float
+) -> list[np.ndarray]:
+    """Cut ``audio`` at the frame times, as minicpmo-utils ``get_audio_segments``:
+    piece ``i`` runs from frame ``i`` to frame ``i + 1``, the last one to the end
+    of the video, zero-padded to at least 0.1 s."""
+    pieces = []
+    for i, start in enumerate(times):
+        end = times[i + 1] if i + 1 < len(times) else duration
+        piece = audio[int(start * AUDIO_SAMPLE_RATE) : int(end * AUDIO_SAMPLE_RATE)]
+        minimum = AUDIO_SAMPLE_RATE // 10
+        if i == len(times) - 1 and len(piece) < minimum:
+            piece = np.concatenate(
+                [piece, np.zeros(minimum - len(piece), dtype=piece.dtype)]
+            )
+        pieces.append(piece)
+    return pieces
 
 
 def uniform_sample(values: list, count: int) -> list:

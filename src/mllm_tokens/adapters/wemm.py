@@ -1,5 +1,6 @@
 from typing import Any
 
+from mllm_tokens.adapters.base import SOUNDTRACK_OPTION
 from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenReport, TokenSegment
@@ -23,8 +24,11 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
         "Processed with the checkpoint's processor defaults (processor_config "
         "wemm_defaults: video at 2 fps, 4 to 128 frames); video is counted "
         "without its soundtrack (use_audio_in_video=False, the processor "
-        "default).",
+        "default) unless the soundtrack option is given; then the processor "
+        "puts each second of the video's audio in that second's frame group, "
+        "and its token count comes from media_metadata.",
     )
+    OPTIONS = (*Qwen3_5Adapter.OPTIONS, SOUNDTRACK_OPTION)
 
     def _video_template_kwargs(self, messages):
         # WeMMProcessor (remote code) takes processor arguments directly and
@@ -39,6 +43,11 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
         kv_cache_dtype: str = "bfloat16",
     ) -> TokenReport:
         normalized_messages = self._normalize_messages(messages)
+        soundtracks, soundtrack_warnings = self._soundtrack_keys(messages)
+        for message_index, content_index in soundtracks:
+            # WeMMProcessor reads use_audio_in_video per video item.
+            item = normalized_messages[message_index]["content"][content_index]
+            item["use_audio_in_video"] = True
 
         inputs = self.processor.apply_chat_template(
             normalized_messages,
@@ -71,24 +80,44 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
                 **self._grid_properties(messages, inputs, "video"),
             },
             add_generation_prompt=add_generation_prompt,
+            warnings=soundtrack_warnings,
         )
 
     def _build_audio_segments(
         self, messages: list[Message], inputs: Any
     ) -> tuple[TokenSegment, ...]:
-        """One segment per audio item, from the processor's media metadata.
+        """One segment per audio item and per video soundtrack, from the
+        processor's media metadata.
 
         ``media_metadata`` lists every media item in prompt order, which is
-        the order of the messages' items.
+        the order of the messages' items; a video with its soundtrack has
+        type ``video_audio``.
         """
         metadata = getattr(inputs, "media_metadata", None) or []
-        counts = [
-            int(item.get("audio_tokens", 0))
+        sources = sorted(
+            self._build_media_sources(messages, "audio")
+            + self._build_media_sources(messages, "video"),
+            key=lambda source: (source.message_index, source.content_index),
+        )
+        entries = [
+            item
             for item in metadata
-            if item.get("type") == "audio"
+            if item.get("type") in ("audio", "video", "video_audio")
         ]
-        return self._build_segments_from_counts(
-            self._build_media_sources(messages, "audio"),
-            counts,
-            source_name="media_metadata audio items",
+        if len(entries) != len(sources):
+            raise ValueError(
+                "Cannot match media_metadata with input items: processor "
+                f"returned {len(entries)} audio and video entries, but "
+                f"{len(sources)} items were provided."
+            )
+        return tuple(
+            TokenSegment(
+                message_index=source.message_index,
+                content_index=source.content_index,
+                role=source.role,
+                modality="audio",
+                tokens=int(item.get("audio_tokens", 0)),
+            )
+            for source, item in zip(sources, entries, strict=True)
+            if source.modality == "audio" or item.get("type") == "video_audio"
         )

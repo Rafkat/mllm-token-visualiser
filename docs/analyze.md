@@ -26,7 +26,7 @@ mllm-tokens compare examples/assets/video_sample.mp4 "Describe the video." \
   -m nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8 --trust-remote-code
 ```
 
-Other options: `--trust-remote-code` (MiniCPM-o, Nemotron, LFM3-Omni, WeMM-Video, and Qwen4 processors), `--kv-dtype` ([KV-cache estimation](kv-cache.md)), `--no-generation-prompt`, `--embed-media` for HTML, and the processing options `--max-slice-nums` (MiniCPM-o image slicing), `--num-frames`, and `--video-fps` (video sampling; see [Supported models](models.md#video-sampling---num-frames---video-fps)). With several messages, `compare` adds a "Tokens per message" table and marks each model's largest message with `*`. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
+Other options: `--trust-remote-code` (MiniCPM-o, Nemotron, LFM3-Omni, WeMM-Video, and Qwen4 processors), `--kv-dtype` ([KV-cache estimation](kv-cache.md)), `--no-generation-prompt`, `--embed-media` for HTML, and the processing options `--max-slice-nums` (MiniCPM-o image slicing), `--num-frames`, and `--video-fps` (video sampling; see [Supported models](models.md#video-sampling---num-frames---video-fps)), and `--soundtrack` (count each video's audio track; see [Video soundtrack](models.md#video-soundtrack---soundtrack)). With several messages, `compare` adds a "Tokens per message" table and marks each model's largest message with `*`. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
 
 Output of the `compare` command above with the 25 s sample video (processor and config files only, transformers 5.26.0):
 

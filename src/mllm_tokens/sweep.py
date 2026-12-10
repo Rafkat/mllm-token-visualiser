@@ -198,7 +198,10 @@ def sweep(
     with tempfile.TemporaryDirectory(prefix="mllm-tokens-sweep-") as tmp:
         folder = Path(workdir) if workdir is not None else Path(tmp)
         folder.mkdir(parents=True, exist_ok=True)
-        inputs = _make_inputs(modality, folder, sizes, seconds, video_size, fps)
+        soundtrack = bool((options or {}).get("soundtrack"))
+        inputs = _make_inputs(
+            modality, folder, sizes, seconds, video_size, fps, soundtrack
+        )
 
         points = []
         for model_id in models:
@@ -226,7 +229,7 @@ def sweep(
     return SweepResult(modality, tuple(points), prompt, settings)
 
 
-def _make_inputs(modality, folder, sizes, seconds, video_size, fps):
+def _make_inputs(modality, folder, sizes, seconds, video_size, fps, soundtrack=False):
     inputs = []
     if modality == "image":
         for width, height in sizes:
@@ -246,8 +249,9 @@ def _make_inputs(modality, folder, sizes, seconds, video_size, fps):
         base = {"label": label, "x": float(duration), "seconds": float(duration)}
         if modality == "video":
             width, height = video_size
-            path = folder / f"video_{duration:g}s_{width}x{height}_{fps}fps.mp4"
-            make_video(path, duration, width, height, fps)
+            sound = "_sound" if soundtrack else ""
+            path = folder / f"video_{duration:g}s_{width}x{height}_{fps}fps{sound}.mp4"
+            make_video(path, duration, width, height, fps, soundtrack=soundtrack)
             inputs.append((Video(path), base | {"width": width, "height": height}))
         else:
             path = folder / f"audio_{duration:g}s.wav"
@@ -312,8 +316,17 @@ def make_image(path: Path, width: int, height: int) -> None:
     PILImage.fromarray(pixels).save(path)
 
 
-def make_video(path: Path, seconds: float, width: int, height: int, fps: int) -> None:
-    """Write an MPEG-4 video with a moving bar, without an audio track."""
+def make_video(
+    path: Path,
+    seconds: float,
+    width: int,
+    height: int,
+    fps: int,
+    *,
+    soundtrack: bool = False,
+) -> None:
+    """Write an MPEG-4 video with a moving bar; with ``soundtrack``, also an
+    AAC audio track with a quiet 440 Hz tone (16 kHz mono)."""
     import av
     import numpy as np
 
@@ -327,6 +340,11 @@ def make_video(path: Path, seconds: float, width: int, height: int, fps: int) ->
     with av.open(str(path), "w") as container:
         stream = container.add_stream("mpeg4", rate=fps)
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        sound = (
+            container.add_stream("aac", rate=AUDIO_SAMPLE_RATE, layout="mono")
+            if soundtrack
+            else None
+        )
         for index in range(frames):
             frame = base.copy()
             left = (index * 8) % max(1, width - bar)
@@ -335,6 +353,30 @@ def make_video(path: Path, seconds: float, width: int, height: int, fps: int) ->
                 container.mux(packet)
         for packet in stream.encode():
             container.mux(packet)
+        if sound is not None:
+            _encode_tone(container, sound, frames / fps)
+
+
+def _encode_tone(container: Any, stream: Any, seconds: float) -> None:
+    import av
+    import numpy as np
+
+    samples = round(seconds * AUDIO_SAMPLE_RATE)
+    times = np.arange(samples) / AUDIO_SAMPLE_RATE
+    tone = (0.1 * np.sin(2 * np.pi * 440 * times)).astype(np.float32)
+    chunk = 1024
+    for start in range(0, samples, chunk):
+        frame = av.AudioFrame.from_ndarray(
+            np.ascontiguousarray(tone[None, start : start + chunk]),
+            format="flt",
+            layout="mono",
+        )
+        frame.sample_rate = AUDIO_SAMPLE_RATE
+        frame.pts = start
+        for packet in stream.encode(frame):
+            container.mux(packet)
+    for packet in stream.encode():
+        container.mux(packet)
 
 
 def make_audio(

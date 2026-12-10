@@ -1243,6 +1243,12 @@ def render_fit(report: Any) -> RenderableType:
                 "Tokens/frame: video tokens per sampled frame."
                 if video
                 else ""
+            )
+            + (
+                " --soundtrack: each video has a quiet tone as its audio track, "
+                "counted in Tokens (Tokens/frame counts video tokens only)."
+                if video and (settings.get("options") or {}).get("soundtrack")
+                else ""
             ),
             style="dim",
         ),

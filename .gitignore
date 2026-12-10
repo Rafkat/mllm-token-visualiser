@@ -180,3 +180,4 @@ torchcodec_fix.sh
 
 # Made by the prefix-cache example in docs/conversations.md
 examples/prefix-demo/*.jpg
+video-with-sound.mp4

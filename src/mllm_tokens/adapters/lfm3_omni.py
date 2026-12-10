@@ -1,5 +1,6 @@
 from typing import Any
 
+from mllm_tokens.adapters.base import SOUNDTRACK_OPTION
 from mllm_tokens.adapters.qwen_adapter import QwenAdapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenReport
@@ -17,10 +18,13 @@ class Lfm3OmniAdapter(QwenAdapter):
     ``full_attention`` layers.
     """
 
+    OPTIONS = (*QwenAdapter.OPTIONS, SOUNDTRACK_OPTION)
     ASSUMPTIONS = QwenAdapter.ASSUMPTIONS + (
         "Processed with the checkpoint's processor defaults, as in the model "
         "card: video at 2 fps (4 to 384 frames) without its soundtrack "
-        "(use_audio_in_video=False).",
+        "(use_audio_in_video=False) unless the soundtrack option is given; "
+        "then the processor puts each video's audio after its frame groups "
+        "(load_audio_from_video and use_audio_in_video).",
         "The processor is loaded without its LiquidCodec audio tokenizer, "
         "which only decodes generated speech and has its own weights.",
         "KV cache: full_attention layers keep every position and "
@@ -62,6 +66,25 @@ class Lfm3OmniAdapter(QwenAdapter):
         kv_cache_dtype: str = "bfloat16",
     ) -> TokenReport:
         normalized_messages = self._normalize_messages(messages)
+        soundtracks, soundtrack_warnings = self._soundtrack_keys(messages)
+
+        template_kwargs = self._video_template_kwargs(normalized_messages)
+        if soundtracks:
+            videos = len(self._build_media_sources(messages, "video"))
+            if len(soundtracks) != videos:
+                # use_audio_in_video pairs every video with an audio clip.
+                raise ValueError(
+                    "LFM3-Omni counts soundtracks for all videos or none: "
+                    + " ".join(soundtrack_warnings)
+                )
+            template_kwargs = {
+                "load_audio_from_video": True,
+                "processor_kwargs": {
+                    **template_kwargs.get("processor_kwargs", {}),
+                    "use_audio_in_video": True,
+                },
+            }
+            soundtrack_warnings = ()
 
         inputs = self.processor.apply_chat_template(
             normalized_messages,
@@ -69,7 +92,7 @@ class Lfm3OmniAdapter(QwenAdapter):
             add_generation_prompt=add_generation_prompt,
             return_dict=True,
             return_tensors="pt",
-            **self._video_template_kwargs(normalized_messages),
+            **template_kwargs,
         )
 
         input_ids = inputs["input_ids"]
@@ -83,17 +106,31 @@ class Lfm3OmniAdapter(QwenAdapter):
             )
         }
 
-        segments = self._sort_segments(
-            self._build_text_segments(messages),
-            self._build_grid_segments(messages, inputs, "image"),
-            self._build_grid_segments(messages, inputs, "video"),
-            self._build_placeholder_segments(
+        video_segments = self._build_grid_segments(messages, inputs, "video")
+        if soundtracks:
+            audio_segments = self._soundtrack_audio_segments(
+                messages,
+                input_ids,
+                attention_mask,
+                audio_token=tokens["audio"],
+                video_counts=[segment.tokens for segment in video_segments],
+                video_token=tokens["video"],
+                keys=soundtracks,
+            )
+        else:
+            audio_segments = self._build_placeholder_segments(
                 messages,
                 input_ids,
                 attention_mask,
                 modality="audio",
                 token=tokens["audio"],
-            ),
+            )
+
+        segments = self._sort_segments(
+            self._build_text_segments(messages),
+            self._build_grid_segments(messages, inputs, "image"),
+            video_segments,
+            audio_segments,
         )
 
         return self._build_report(
@@ -111,6 +148,7 @@ class Lfm3OmniAdapter(QwenAdapter):
                 **self._grid_properties(messages, inputs, "video"),
             },
             add_generation_prompt=add_generation_prompt,
+            warnings=soundtrack_warnings,
         )
 
     def _attention_layers(self) -> tuple[int, int, int | None]:

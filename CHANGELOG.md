@@ -9,6 +9,18 @@ behaviour).
 
 ### Added
 
+- `--soundtrack` (`analyze`, `compare`, `conversations`, `turns`, `sweep`,
+  `fit`; `options={"soundtrack": True}` in Python) counts each video's audio
+  track too, placed as the model's processor places it: Qwen3-Omni
+  (interleaved by time), LFM3-Omni (after each frame group), WeMM-Video
+  (inside each second's frame group), and MiniCPM-o 4.5 (the model card's
+  omni chat, a piece of audio after each frame). The soundtrack is its own
+  `audio` media entry for the video (`"soundtrack": true`). Videos without an
+  audio track are counted without one, with a warning; other models ignore
+  the option with a warning. Qwen3-Omni soundtracks are decoded with PyAV, so
+  torchcodec 0.17 is not needed. `sweep video` and `fit video` give their
+  synthetic videos a tone track with the option (`make_video(...,
+  soundtrack=True)`).
 - Qwen3.5, Qwen3.6, and Qwen3.8 (`model_type` `qwen3_5` and `qwen3_5_moe`).
   They use Qwen3-VL's processor; the KV-cache estimate counts only the
   full-attention layers of their hybrid decoders (one in four), as a

@@ -8,7 +8,7 @@ import torch
 
 from mllm_tokens.adapters.dtype_bytes import DTYPE_BYTES
 from mllm_tokens.inputs import Audio, Image, Message, Text, Video
-from mllm_tokens.media import probe_media
+from mllm_tokens.media import has_audio_stream, probe_media
 from mllm_tokens.report import MediaDetail, TokenReport, TokenSegment, TokenSpan
 from mllm_tokens.spans import SpanAlignmentError, TextSource, build_spans
 
@@ -28,6 +28,10 @@ class MediaSource:
 # replace the model's default sampling, so adapters accept them only where
 # the processor (or the adapter's own sampler) does.
 VIDEO_SAMPLING_OPTIONS = ("num_frames", "video_fps")
+
+# Count each video's audio track (its soundtrack) too, interleaved with its
+# frames as the model's processor does. Only omni adapters accept it.
+SOUNDTRACK_OPTION = "soundtrack"
 
 
 class ModelAdapter(ABC):
@@ -59,6 +63,7 @@ class ModelAdapter(ABC):
         self.options = {k: v for k, v in given.items() if k in self.OPTIONS}
         self.ignored_options = tuple(sorted(k for k in given if k not in self.OPTIONS))
         self._video_sampling()  # fail early on invalid values
+        self._soundtrack()
 
     def _video_sampling(self) -> tuple[int | None, float | None]:
         """The ``num_frames`` and ``video_fps`` options; at most one is set."""
@@ -75,6 +80,125 @@ class ModelAdapter(ABC):
                 raise ValueError("video_fps must be greater than zero")
             fps = float(fps)
         return num_frames, fps
+
+    def _soundtrack(self) -> bool:
+        """The ``soundtrack`` option: count each video's audio track too."""
+        value = self.options.get(SOUNDTRACK_OPTION, False)
+        if not isinstance(value, bool):
+            raise ValueError("soundtrack must be True or False")
+        return value
+
+    def _soundtrack_keys(
+        self, messages: Sequence[Message]
+    ) -> tuple[set[tuple[int, int]], tuple[str, ...]]:
+        """The (message, item) keys of the videos whose soundtrack is counted,
+        and a warning for each video without an audio track."""
+        if not self._soundtrack():
+            return set(), ()
+        keys, warnings = set(), []
+        for message_index, message in enumerate(messages):
+            for content_index, item in enumerate(message.content):
+                if not isinstance(item, Video):
+                    continue
+                if has_audio_stream(item.path):
+                    keys.add((message_index, content_index))
+                else:
+                    warnings.append(
+                        f"{item.path} has no audio track: counted without a soundtrack."
+                    )
+        return keys, tuple(warnings)
+
+    def _soundtrack_audio_segments(
+        self,
+        messages: list[Message],
+        input_ids: Any,
+        attention_mask: Any,
+        *,
+        audio_token: str,
+        video_counts: Sequence[int],
+        video_token: str,
+        keys: set[tuple[int, int]],
+    ) -> tuple[TokenSegment, ...]:
+        """Audio segments when videos carry their soundtrack.
+
+        A soundtrack's placeholder runs are interleaved with its video's
+        frames; they are counted as audio of the video item. Each standalone
+        audio item is one run. ``video_counts`` are the video items' token
+        counts, in order. Runs are matched to items in prompt order: those
+        before the next video's first token belong to this video's
+        soundtrack, except the last ones, which belong to the audio items
+        placed between the two videos.
+        """
+        active = attention_mask[0].bool()
+        ids = input_ids[0][active].tolist()
+        tokenizer = self.processor.tokenizer
+        audio_id = tokenizer.convert_tokens_to_ids(audio_token)
+        video_id = tokenizer.convert_tokens_to_ids(video_token)
+
+        runs: list[tuple[int, int]] = []  # (start, length)
+        for index, token in enumerate(ids):
+            if token != audio_id:
+                continue
+            if runs and runs[-1][0] + runs[-1][1] == index:
+                runs[-1] = (runs[-1][0], runs[-1][1] + 1)
+            else:
+                runs.append((index, 1))
+
+        video_positions = [i for i, token in enumerate(ids) if token == video_id]
+        videos = self._build_media_sources(messages, "video")
+        audios = self._build_media_sources(messages, "audio")
+        if len(video_counts) != len(videos) or sum(video_counts) != len(
+            video_positions
+        ):
+            raise ValueError("Cannot match video placeholders with video items.")
+        starts, offset = [], 0
+        for count in video_counts:
+            starts.append(video_positions[offset] if count else None)
+            offset += count
+
+        items = sorted(
+            [(s.message_index, s.content_index, 0, s) for s in videos]
+            + [(s.message_index, s.content_index, 1, s) for s in audios],
+            key=lambda item: item[:2],
+        )
+        segments, cursor = [], 0
+        for position, (*_, source) in enumerate(items):
+            key = (source.message_index, source.content_index)
+            if source.modality == "audio":
+                if cursor >= len(runs):
+                    raise ValueError(f"No audio placeholders left for item {key}.")
+                segments.append(_segment(source, "audio", runs[cursor][1]))
+                cursor += 1
+                continue
+            if key not in keys:
+                continue
+            later = items[position + 1 :]
+            boundary = next(
+                (
+                    starts[videos.index(other)]
+                    for *_, other in later
+                    if other.modality == "video"
+                    and starts[videos.index(other)] is not None
+                ),
+                len(ids),
+            )
+            standalone = 0
+            for *_, other in later:
+                if other.modality == "video":
+                    break
+                standalone += 1
+            end = cursor
+            while end < len(runs) and runs[end][0] < boundary:
+                end += 1
+            end -= standalone
+            if end < cursor:
+                raise ValueError(f"Cannot find the soundtrack of video item {key}.")
+            tokens = sum(length for _, length in runs[cursor:end])
+            segments.append(_segment(source, "audio", tokens))
+            cursor = end
+        if cursor != len(runs):
+            raise ValueError("Audio placeholders left over after the audio items.")
+        return tuple(segments)
 
     def _video_processor_kwargs(self, messages: Sequence[Any]) -> dict[str, Any]:
         """Processor keyword arguments for the video sampling options, when the
@@ -123,7 +247,7 @@ class ModelAdapter(ABC):
         kv_cache_dtype: str,
         messages: Sequence[Message] | None = None,
         media_masks: Mapping[str, Any] | None = None,
-        media_properties: Mapping[tuple[int, int], Mapping[str, Any]] | None = None,
+        media_properties: Mapping[tuple[Any, ...], Mapping[str, Any]] | None = None,
         add_generation_prompt: bool | None = None,
         warnings: Sequence[str] = (),
     ) -> TokenReport:
@@ -239,7 +363,7 @@ class ModelAdapter(ABC):
         messages: Sequence[Message],
         segments: Sequence[TokenSegment],
         spans: Sequence[TokenSpan],
-        media_properties: Mapping[tuple[int, int], Mapping[str, Any]],
+        media_properties: Mapping[tuple[Any, ...], Mapping[str, Any]],
     ) -> tuple[MediaDetail, ...]:
         details = []
 
@@ -259,10 +383,23 @@ class ModelAdapter(ABC):
                 span.tokens for span in item_spans if span.kind == "template"
             )
 
-            properties: dict[str, Any] = {
-                **probe_media(item.path, segment.modality),
-                **media_properties.get(key, {}),
-            }
+            if isinstance(item, Video) and segment.modality == "audio":
+                # A video's soundtrack: its own entry, with the video's length.
+                probed = probe_media(item.path, "video")
+                properties: dict[str, Any] = {
+                    "soundtrack": True,
+                    **{
+                        name: probed[name]
+                        for name in ("file_bytes", "duration_seconds")
+                        if name in probed
+                    },
+                    **media_properties.get((*key, "audio"), {}),
+                }
+            else:
+                properties = {
+                    **probe_media(item.path, segment.modality),
+                    **media_properties.get(key, {}),
+                }
             _add_rates(properties, segment.tokens)
 
             details.append(
@@ -595,6 +732,16 @@ def _package_version(name: str) -> str | None:
         return version(name)
     except PackageNotFoundError:
         return None
+
+
+def _segment(source: MediaSource, modality: MediaModality, tokens: int) -> TokenSegment:
+    return TokenSegment(
+        message_index=source.message_index,
+        content_index=source.content_index,
+        role=source.role,
+        modality=modality,
+        tokens=tokens,
+    )
 
 
 def _add_rates(properties: dict[str, Any], tokens: int) -> None:

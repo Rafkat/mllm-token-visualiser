@@ -141,6 +141,14 @@ VideoFpsOpt = Annotated[
         "(not Gemma 4).",
     ),
 ]
+SoundtrackOpt = Annotated[
+    bool,
+    typer.Option(
+        "--soundtrack",
+        help="Video: count each video's audio track too, interleaved with its "
+        "frames (Qwen3-Omni, LFM3-Omni, WeMM-Video, MiniCPM-o).",
+    ),
+]
 MaxSlicesOpt = Annotated[
     int | None,
     typer.Option(
@@ -186,6 +194,7 @@ def analyze(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
     show_template: Annotated[
@@ -207,7 +216,7 @@ def analyze(
         trust_remote_code,
         kv_dtype,
         generation_prompt,
-        _options(max_slice_nums, num_frames, video_fps),
+        _options(max_slice_nums, num_frames, video_fps, soundtrack),
     )
     fmt = output_format or _format_from_suffix(output) or AnalyzeFormat.table
 
@@ -242,6 +251,7 @@ def compare(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -263,7 +273,7 @@ def compare(
                 trust_remote_code,
                 kv_dtype,
                 generation_prompt,
-                _options(max_slice_nums, num_frames, video_fps),
+                _options(max_slice_nums, num_frames, video_fps, soundtrack),
             )
         except Exception as error:  # noqa: BLE001 - shown per model, run continues
             results.append((model, f"{type(error).__name__}: {error}"))
@@ -324,6 +334,7 @@ def conversations(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -345,7 +356,7 @@ def conversations(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps),
+        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack),
     )
     total = len(items)
     done = 0
@@ -413,6 +424,7 @@ def turns(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how the context and KV cache grow message by message.
@@ -428,7 +440,7 @@ def turns(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps),
+        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack),
     )
     count = len(step_indices(messages))
     done = 0
@@ -666,6 +678,7 @@ def sweep(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how tokens grow with image size or video/audio duration.
@@ -706,7 +719,7 @@ def sweep(
         fps=fps,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps),
+        options=_options(max_slice_nums, num_frames, video_fps, soundtrack),
         trust_remote_code=trust_remote_code,
         on_point=progress,
     )
@@ -800,6 +813,7 @@ def fit(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Find the most images, or seconds of video or audio, that fit.
@@ -843,7 +857,7 @@ def fit(
         max_amount=max_amount,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps),
+        options=_options(max_slice_nums, num_frames, video_fps, soundtrack),
         trust_remote_code=trust_remote_code,
         on_probe=progress,
     )
@@ -1194,6 +1208,7 @@ def _options(
     max_slice_nums: int | None = None,
     num_frames: int | None = None,
     video_fps: float | None = None,
+    soundtrack: bool = False,
 ) -> dict[str, Any] | None:
     """Adapter options from the CLI flags (see Analyzer.from_pretrained)."""
     if num_frames is not None and video_fps is not None:
@@ -1204,6 +1219,8 @@ def _options(
         "video_fps": video_fps,
     }
     options = {name: value for name, value in given.items() if value is not None}
+    if soundtrack:
+        options["soundtrack"] = True
     return options or None
 
 

@@ -1,8 +1,9 @@
 from typing import Any
 
-from mllm_tokens.adapters.base import _has_video
-from mllm_tokens.adapters.qwen_adapter import QwenAdapter
+from mllm_tokens.adapters.base import SOUNDTRACK_OPTION, _has_video
+from mllm_tokens.adapters.qwen_adapter import QWEN_PLACEHOLDERS, QwenAdapter
 from mllm_tokens.inputs import Message
+from mllm_tokens.media import has_audio_stream, load_soundtrack
 from mllm_tokens.report import TokenReport
 
 # The model card's qwen-omni-utils pipeline samples videos at 2 fps. The
@@ -13,12 +14,18 @@ VIDEO_SAMPLE_FPS = 2.0
 
 
 class Qwen3OmniAdapter(QwenAdapter):
+    OPTIONS = (*QwenAdapter.OPTIONS, SOUNDTRACK_OPTION)
     ASSUMPTIONS = QwenAdapter.ASSUMPTIONS + (
         "KV cache covers the Thinker text decoder only; Talker generation "
         "memory is not included.",
         f"Videos are sampled at {VIDEO_SAMPLE_FPS:g} fps, as in the model card's "
         "qwen-omni-utils pipeline; its per-frame pixel limits are not applied, "
         "so the processor's resize defaults decide the frame resolution.",
+        "With the soundtrack option, each video's audio track is decoded at "
+        "the feature extractor's rate (PyAV) and given to the processor as "
+        "the video's audio (load_audio_from_video), which interleaves it with "
+        "the frames by time; the count equals Transformers' own decoding "
+        "(torchcodec 0.17) on the sample checked.",
     )
 
     def analyze(
@@ -29,30 +36,56 @@ class Qwen3OmniAdapter(QwenAdapter):
         kv_cache_dtype: str = "bfloat16",
     ) -> TokenReport:
         normalized_messages = self._normalize_messages(messages)
+        soundtracks, soundtrack_warnings = self._soundtrack_keys(messages)
 
-        inputs = self.processor.apply_chat_template(
-            normalized_messages,
-            tokenize=True,
-            add_generation_prompt=add_generation_prompt,
-            return_dict=True,
-            return_tensors="pt",
-            **self._video_sampling_kwargs(normalized_messages),
-        )
+        template_kwargs = self._video_sampling_kwargs(normalized_messages)
+        if soundtracks:
+            inputs = self._apply_with_soundtracks(
+                normalized_messages,
+                add_generation_prompt=add_generation_prompt,
+                **template_kwargs,
+            )
+        else:
+            inputs = self.processor.apply_chat_template(
+                normalized_messages,
+                tokenize=True,
+                add_generation_prompt=add_generation_prompt,
+                return_dict=True,
+                return_tensors="pt",
+                **template_kwargs,
+            )
 
         input_ids = inputs["input_ids"]
         attention_mask = inputs["attention_mask"].bool()
 
-        segments = self._sort_segments(
-            self._build_text_segments(messages),
-            self._build_grid_segments(messages, inputs, "image"),
-            self._build_grid_segments(messages, inputs, "video"),
-            self._build_placeholder_segments(
+        audio_token = getattr(self.processor, "audio_token", QWEN_PLACEHOLDERS["audio"])
+        video_segments = self._build_grid_segments(messages, inputs, "video")
+        if soundtracks:
+            audio_segments = self._soundtrack_audio_segments(
+                messages,
+                input_ids,
+                attention_mask,
+                audio_token=audio_token,
+                video_counts=[segment.tokens for segment in video_segments],
+                video_token=getattr(
+                    self.processor, "video_token", QWEN_PLACEHOLDERS["video"]
+                ),
+                keys=soundtracks,
+            )
+        else:
+            audio_segments = self._build_placeholder_segments(
                 messages,
                 input_ids,
                 attention_mask,
                 modality="audio",
-                token=getattr(self.processor, "audio_token", "<|audio_pad|>"),
-            ),
+                token=audio_token,
+            )
+
+        segments = self._sort_segments(
+            self._build_text_segments(messages),
+            self._build_grid_segments(messages, inputs, "image"),
+            video_segments,
+            audio_segments,
         )
 
         return self._build_report(
@@ -67,7 +100,64 @@ class Qwen3OmniAdapter(QwenAdapter):
                 **self._grid_properties(messages, inputs, "video"),
             },
             add_generation_prompt=add_generation_prompt,
+            warnings=soundtrack_warnings,
         )
+
+    def _apply_with_soundtracks(
+        self, normalized_messages: list[dict[str, Any]], **kwargs: Any
+    ) -> Any:
+        """``apply_chat_template`` with ``load_audio_from_video``, the
+        soundtracks decoded here.
+
+        Transformers decodes them with torchcodec 0.17 or later; this hands
+        the processor the decoded samples instead (the ``audio`` list with
+        one entry per audio slot, which it accepts in place of decoding), so
+        the count does not depend on torchcodec. Videos without an audio
+        track get no slot.
+        """
+        processor = self.processor
+        collect = processor._multimodal_inputs_from_conversations
+        rate = processor.feature_extractor.sampling_rate
+
+        def with_soundtracks(
+            conversations, audio_loading_params, load_audio_from_video
+        ):
+            images, videos, audios, extra = collect(
+                conversations, audio_loading_params, load_audio_from_video
+            )
+            slots = extra.get("audio_from_video_indices")
+            if slots is None:
+                raise ValueError(
+                    "The soundtrack option needs a Transformers version whose "
+                    "omni processors take audio_from_video_indices (checked "
+                    "with 5.26)."
+                )
+            flat_videos = [video for batch in videos for video in batch]
+            standalone = iter(audios)
+            resolved_audio, resolved_slots = [], []
+            for slot in slots:
+                if slot is None:
+                    resolved_audio.append(next(standalone))
+                elif has_audio_stream(flat_videos[slot]):
+                    resolved_audio.append(load_soundtrack(flat_videos[slot], rate))
+                else:
+                    continue
+                resolved_slots.append(slot)
+            extra = {**extra, "audio_from_video_indices": resolved_slots}
+            return images, videos, resolved_audio, extra
+
+        processor._multimodal_inputs_from_conversations = with_soundtracks
+        try:
+            return processor.apply_chat_template(
+                normalized_messages,
+                tokenize=True,
+                return_dict=True,
+                return_tensors="pt",
+                load_audio_from_video=True,
+                **kwargs,
+            )
+        finally:
+            del processor._multimodal_inputs_from_conversations
 
     def _kv_cache_config(self) -> Any:
         # The Thinker decoder holds the autoregressive multimodal context.

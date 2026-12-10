@@ -63,7 +63,7 @@ mllm-tokens fit video --memory 1GiB --trust-remote-code \
 
 1280×720 synthetic inputs, a 1 GiB KV-cache budget (bfloat16), no reserve, the search limit at 3,600 s; processor and config files only, transformers 5.26.0. "Budget" is the most tokens whose KV cache fits in 1 GiB; in every case it is below the model's context, so memory is the limit.
 
-**Video** (each model's default sampling, without the soundtrack):
+**Video** (each model's default sampling, without the soundtrack; add `--soundtrack` to count a synthetic audio track too, see [Video soundtrack](models.md#video-soundtrack---soundtrack)):
 
 | Model | Budget (tokens) | Fits | Frames sampled | One frame every | Tokens per frame | Prompt tokens | KV cache | Why |
 |---|---:|---:|---:|---:|---:|---:|---:|---|

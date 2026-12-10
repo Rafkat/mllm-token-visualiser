@@ -86,6 +86,47 @@ print(report.video_tokens, report.media[0].properties["frames_sampled"])
 print(report.warnings)  # notes that the sampling is not the model's default
 ```
 
+## Video soundtrack (`--soundtrack`)
+
+By default a video is counted without its audio track. `--soundtrack` counts the track too, the way each omni model's processor puts it next to the frames. It is available on the same commands as the sampling options (in Python: `options={"soundtrack": True}`). The soundtrack is a second media entry for the video: an `audio` entry with the video's path and `"soundtrack": true` in its properties, so audio totals include it and the video's own count is unchanged. A video without an audio track is counted without one, with a warning. Models that cannot take a soundtrack ignore the option with a warning.
+
+Checked on the real processors with the 25 s sample video plus an audio track (transformers 5.26.0):
+
+| Model | Video | Soundtrack | How the processor places it |
+|---|---|---|---|
+| Qwen3-Omni | 11,200 | 326 | Interleaved with the frames by time inside one `<\|audio_start\|>…<\|audio_end\|>` block (`load_audio_from_video`). |
+| LFM3-Omni | 11,200 | 314 | After each frame group (`use_audio_in_video`). Every video in the prompt needs a track. |
+| WeMM-Video | 11,200 | 300 | Each second's audio inside that second's frame group (`use_audio_in_video` per video). The Whisper encoder pads each clip to 30 s windows, so a 6 s soundtrack also costs 300 tokens. |
+| MiniCPM-o 4.5 | 1,664 | 251 | The model card's omni chat: the audio is cut at the frame times and each frame is followed by its piece; items are joined without separators (`omni_mode=True`) and image ids keep the processor default. |
+
+Qwen3-Omni's processor decodes a soundtrack with torchcodec 0.17 or later; the adapter decodes it with PyAV and hands the samples to the processor instead, which gives the same count without torchcodec. `fit video` and `sweep video` with `--soundtrack` give their synthetic videos a quiet tone as audio track.
+
+In Python (the first lines write a 6 s test video with a 440 Hz tone as its audio track):
+
+```python
+from mllm_tokens import Analyzer, Message, Text, Video
+from mllm_tokens.sweep import make_video
+
+make_video("video-with-sound.mp4", 6, 320, 240, 8, soundtrack=True)
+
+analyzer = Analyzer.from_pretrained(
+    "Qwen/Qwen3-Omni-30B-A3B-Instruct", options={"soundtrack": True}
+)
+report = analyzer.analyze(
+    [Message.user(Video("video-with-sound.mp4"), Text("Describe."))]
+)
+video, soundtrack = report.media
+print(video.tokens, soundtrack.tokens, soundtrack.properties["soundtrack"])
+```
+
+From the command line, with that file:
+
+```bash
+mllm-tokens analyze LiquidAI/LFM3-Omni-2B video-with-sound.mp4 "Describe." \
+  --soundtrack --trust-remote-code
+mllm-tokens fit video -m Qwen/Qwen3-Omni-30B-A3B-Instruct --memory 4GiB --soundtrack
+```
+
 ## Video example
 
 ```python

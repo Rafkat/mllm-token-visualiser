@@ -54,7 +54,7 @@ from mllm_tokens import (
 
 | Call | Does |
 |---|---|
-| `Analyzer.from_pretrained(model_id, trust_remote_code=False, options=None)` | Loads the config and processor (no weights) and picks the adapter. `options` sets processing options such as `{"max_slice_nums": 4}` (MiniCPM-o), `{"num_frames": 64}`, or `{"video_fps": 1}`; one a model does not use is ignored with a report warning. |
+| `Analyzer.from_pretrained(model_id, trust_remote_code=False, options=None)` | Loads the config and processor (no weights) and picks the adapter. `options` sets processing options such as `{"max_slice_nums": 4}` (MiniCPM-o), `{"num_frames": 64}`, `{"video_fps": 1}`, or `{"soundtrack": True}`; one a model does not use is ignored with a report warning. |
 | `analyzer.analyze(messages, add_generation_prompt=True, kv_cache_dtype="bfloat16")` | Returns a `TokenReport` ([Analysing a prompt](analyze.md)). |
 | `analyzer.analyze_prompt(text, images=..., videos=..., audios=...)` | The same for one user message. |
 | `analyzer.kv_cache_bytes(tokens, dtype="bfloat16")` | The KV-cache estimate for any context length ([KV-cache estimation](kv-cache.md)). |

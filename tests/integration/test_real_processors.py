@@ -412,3 +412,51 @@ def test_video_sampling_options(model_id, remote_code) -> None:
         # round to an even count, up (Qwen3-VL: 26) or down (Qwen3-Omni,
         # WeMM-Video: 24).
         assert frames(video_fps=1)[0] in (24, 25, 26)
+
+
+SOUNDTRACK_MODELS = [
+    ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False),
+    ("openbmb/MiniCPM-o-4_5", True),
+    ("LiquidAI/LFM3-Omni-2B", True),
+    ("tencent/WeMM-Video-2B", True),
+]
+
+
+@pytest.mark.parametrize(("model_id", "remote_code"), SOUNDTRACK_MODELS)
+def test_soundtrack_option(model_id, remote_code, tmp_path) -> None:
+    if remote_code and os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+    from mllm_tokens.sweep import make_video
+
+    path = tmp_path / "sound.mp4"
+    make_video(path, 6, 320, 240, 8, soundtrack=True)
+    messages = [Message.user(AUDIO, Video(path), Text("Describe."))]
+
+    plain = Analyzer.from_pretrained(model_id, trust_remote_code=remote_code)
+    sound = Analyzer.from_pretrained(
+        model_id, trust_remote_code=remote_code, options={"soundtrack": True}
+    )
+    without, report = plain.analyze(messages), sound.analyze(messages)
+
+    assert report.warnings == ()
+    assert sum(span.tokens for span in report.spans) == report.total_tokens
+    assert sum(s.tokens for s in report.spans if s.kind == "audio") == (
+        report.audio_tokens
+    )
+    assert report.video_tokens == without.video_tokens
+    standalone, video, soundtrack = report.media
+    assert (standalone.modality, video.modality, soundtrack.modality) == (
+        "audio",
+        "video",
+        "audio",
+    )
+    assert standalone.tokens == without.audio_tokens
+    assert soundtrack.properties["soundtrack"] is True
+    assert soundtrack.placeholder_groups > 1  # interleaved with the frames
+    if model_id.startswith("tencent/WeMM"):
+        # Whisper pads each clip to a 30 s window: 300 tokens, as standalone
+        assert soundtrack.tokens == 300
+    else:
+        # about 10-13 audio tokens per second of soundtrack
+        assert 6 * 9 <= soundtrack.tokens <= 6 * 14
+    assert report.total_tokens > without.total_tokens + soundtrack.tokens - 1

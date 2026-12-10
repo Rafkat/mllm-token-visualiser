@@ -4,10 +4,17 @@ Only container headers are read: no frames are decoded and no audio samples
 are loaded. A missing file yields no properties; an unreadable file yields a
 ``probe_error`` entry instead of raising, because analysis itself has already
 succeeded by the time media is probed.
+
+``has_audio_stream`` and ``load_soundtrack`` serve the ``soundtrack`` option:
+the second decodes a video's audio track for processors that take it as
+samples.
 """
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 def probe_media(path: str | Path, modality: str) -> dict[str, Any]:
@@ -68,3 +75,31 @@ def _probe_audio(path: Path) -> dict[str, Any]:
         "sample_rate": librosa.get_samplerate(str(path)),
         "duration_seconds": round(librosa.get_duration(path=str(path)), 3),
     }
+
+
+def has_audio_stream(path: str | Path) -> bool:
+    """Whether the container at ``path`` has an audio track (a soundtrack)."""
+    import av
+
+    with av.open(str(path)) as container:
+        return bool(container.streams.audio)
+
+
+def load_soundtrack(path: str | Path, sampling_rate: int) -> "np.ndarray":
+    """Decode the first audio track of ``path`` as mono float32 samples at
+    ``sampling_rate``."""
+    import av
+    import numpy as np
+
+    with av.open(str(path)) as container:
+        stream = container.streams.audio[0]
+        resampler = av.AudioResampler(format="flt", layout="mono", rate=sampling_rate)
+        chunks = [
+            out.to_ndarray().reshape(-1)
+            for frame in container.decode(stream)
+            for out in resampler.resample(frame)
+        ]
+        chunks += [out.to_ndarray().reshape(-1) for out in resampler.resample(None)]
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32, copy=False)

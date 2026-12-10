@@ -234,7 +234,8 @@ def fit(
     with tempfile.TemporaryDirectory(prefix="mllm-tokens-fit-") as tmp:
         folder = Path(workdir) if workdir is not None else Path(tmp)
         folder.mkdir(parents=True, exist_ok=True)
-        media = _MediaMaker(folder, modality, size, video_size, fps)
+        soundtrack = bool((options or {}).get("soundtrack"))
+        media = _MediaMaker(folder, modality, size, video_size, fps, soundtrack)
         for model_id in models:
             try:
                 analyzer = load_analyzer(
@@ -267,9 +268,10 @@ def fit(
 class _MediaMaker:
     """Synthetic inputs, one file per size or duration, made once."""
 
-    def __init__(self, folder, modality, size, video_size, fps):
+    def __init__(self, folder, modality, size, video_size, fps, soundtrack=False):
         self.folder, self.modality = folder, modality
         self.size, self.video_size, self.fps = size, video_size, fps
+        self.soundtrack = soundtrack
         self._made: dict[int, Any] = {}
 
     def content(self, amount: int) -> list[Any]:
@@ -283,9 +285,12 @@ class _MediaMaker:
         if amount not in self._made:
             if self.modality == "video":
                 width, height = self.video_size
-                name = f"video_{amount}s_{width}x{height}_{self.fps}fps.mp4"
+                sound = "_sound" if self.soundtrack else ""
+                name = f"video_{amount}s_{width}x{height}_{self.fps}fps{sound}.mp4"
                 path = self.folder / name
-                make_video(path, amount, width, height, self.fps)
+                make_video(
+                    path, amount, width, height, self.fps, soundtrack=self.soundtrack
+                )
                 self._made[amount] = Video(path)
             else:
                 path = self.folder / f"audio_{amount}s.wav"
