@@ -9,6 +9,12 @@ behaviour).
 
 ### Added
 
+- `scripts/frame_count_check.py`: checks with model weights whether a model
+  still reads a video sampled with `num_frames` (synthetic digit videos,
+  scored by in-order recall), and that each count equals the model's real
+  input length. Results for five 2B-class models are in the model docs: more
+  frames helped the Qwen family, LFM3-Omni, and WeMM-Video on a short clip;
+  Gemma 4 did worse beyond its fixed 32 frames.
 - `--soundtrack` (`analyze`, `compare`, `conversations`, `turns`, `sweep`,
   `fit`; `options={"soundtrack": True}` in Python) counts each video's audio
   track too, placed as the model's processor places it: Qwen3-Omni

@@ -69,7 +69,8 @@ mllm-token-visualiser/
 ├── docs/                one page per use
 ├── src/mllm_tokens/
 ├── tests/               unit tests; integration/ for real processors
-├── scripts/             record_span_fixtures.py, check_doc_examples.py
+├── scripts/             record_span_fixtures.py, check_doc_examples.py,
+│                        frame_count_check.py
 └── examples/
     ├── assets/          sample image, video, audio, and conversations
     ├── prefix-demo/     the prefix-cache example (docs/conversations.md)
@@ -99,6 +100,8 @@ MLLM_TOKENS_INTEGRATION=1 MLLM_TOKENS_TRUST_REMOTE_CODE=1 uv run pytest tests/in
 ```
 
 `scripts/check_doc_examples.py LOGDIR` runs every `bash` and `python` example in the README and `docs/` (and `examples/*.py`) and reports which fail; install and development commands are listed but not run. It downloads processor files for every documented model and writes example outputs, so run it in a disposable copy of the repository.
+
+`scripts/frame_count_check.py OUTDIR MODEL...` downloads model **weights** and needs a GPU: it checks whether a model still reads a video with a non-default frame count (results in [Supported models](models.md#does-the-model-still-read-the-video)).
 
 `tests/fixtures/spans/` holds span-builder inputs recorded from real processors with `scripts/record_span_fixtures.py`; `tests/test_span_fixtures.py` replays them offline.
 

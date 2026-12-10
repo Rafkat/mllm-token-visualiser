@@ -86,6 +86,28 @@ print(report.video_tokens, report.media[0].properties["frames_sampled"])
 print(report.warnings)  # notes that the sampling is not the model's default
 ```
 
+### Does the model still read the video?
+
+The counts are exact for any setting, but a model may not cope with a frame count it was not trained on. `scripts/frame_count_check.py` measures this with weights: it writes videos that show one large digit per second, asks the model to list the digits, and scores the answer by recall, the share of the digits it gives in order (the longest common subsequence over the number of digits). Run on an RTX 4070 (12 GB) with the 2B-class checkpoints, bfloat16 and greedy decoding, one video per cell, on 2026-12-10:
+
+16 s video (16 digits):
+
+| Model | Default | 8 frames | 16 | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|---|---|---|
+| Qwen3-VL-2B-Instruct | 0.81 (32 frames) | 0.19 | 0.50 | 0.81 | 0.94 | 1.00 | 1.00 |
+| Qwen3.5-2B | 0.75 (32) | 0.25 | 1.00 ¹ | 0.75 | 0.94 | 0.94 | 1.00 |
+| LFM3-Omni-2B | 0.69 (32) | 0.19 | 0.38 | 0.69 | 0.63 | 0.81 | 0.88 |
+| WeMM-Video-2B ² | 0.69 (32) | 0.25 | 0.56 | 0.69 | 1.00 | 1.00 | 1.00 (128 frames) |
+| Gemma 4 E2B | 1.00 (32) | 0.50 | 1.00 | 1.00 | 0.63 | out of memory | error ³ |
+
+¹ The answer repeated until the token limit; it holds all 16 digits in order. ² Run with transformers 5.2.0, which its remote modelling code was written for (5.26 changed a cache method it calls). ³ Gemma's processor refuses more frames than the 16 s, 8 fps file has (128).
+
+- Every count matched the length of the input the model actually received (70 of 70 runs).
+- More frames than the default helped the Qwen family, LFM3-Omni, and WeMM-Video read a short clip (up to every digit at 64 to 256 frames). Gemma 4, whose processor always takes 32 frames, did worse at 64 (0.63): sampling it differently is counted exactly but is outside what it was trained on.
+- A 64 s video with 64 digits was too hard for these 2B models at any frame count (recall 0.06 to 0.91, mostly below 0.5, and the Qwen models often looped), so it does not separate frame counts. The script's JSON lines keep each answer, the frames, the tokens, and the peak GPU memory.
+
+These are single runs of small models on a synthetic task: they show that a non-default count can help or hurt, not by how much for a real video.
+
 ## Video soundtrack (`--soundtrack`)
 
 By default a video is counted without its audio track. `--soundtrack` counts the track too, the way each omni model's processor puts it next to the frames. It is available on the same commands as the sampling options (in Python: `options={"soundtrack": True}`). The soundtrack is a second media entry for the video: an `audio` entry with the video's path and `"soundtrack": true` in its properties, so audio totals include it and the video's own count is unchanged. A video without an audio track is counted without one, with a warning. Models that cannot take a soundtrack ignore the option with a warning.
