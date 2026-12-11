@@ -9,6 +9,13 @@ behaviour).
 
 ### Added
 
+- `mllm-tokens live` (`mllm_tokens.live_loop.live_timeline`): JoyAI-VL-
+  Interaction's live loop, one fresh request per second as its
+  `live_adapter.py` sends them: the chunk's frames and replies, chunk
+  summaries, long-term memory blocks, the background-summary carry-over,
+  and prefix-cache reuse between requests (computed vs reused tokens).
+  Frames and template are counted with the processor; summary and reply
+  lengths are inputs (defaults: the repository's start script).
 - GPU memory estimate: weights (the checkpoint's parameter counts from the
   Hub's safetensors metadata, no weights downloaded), KV cache, and prefill
   activations. `mllm-tokens memory MODEL ...` (`--new-tokens`, `--gpu`,

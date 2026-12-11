@@ -17,7 +17,7 @@ Model families, how each one's processor is used, and worked examples. Counts ar
 | NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | LiquidAI LFM3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | Tencent WeMM-Video (2B, 4B, 9B, 35B-A3B) | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
-| JoyAI-VL-Interaction (Qwen3-VL based) | ✅ | ✅ | ✅ | — | Implemented (prompts; its live loop is not modelled) |
+| JoyAI-VL-Interaction (Qwen3-VL based) | ✅ | ✅ | ✅ | — | Implemented (prompts, and its live request loop: `live`) |
 | DuplexOmni (Qwen3-Omni based) | ✅ | ✅ | ✅ | ✅ | Implemented (prompts; its live loop is not modelled) |
 | InternLM Sage-Interaction (MiniCPM-o 4.5 based) | ✅ | ✅ | ✅ | ✅ | Implemented, with `stream` (remote code) |
 
@@ -55,7 +55,7 @@ This project is still pre-`1.0`; its public API and report schema may evolve.
 
 Three real-time interaction models are fine-tunes that keep their base model's processor and config, so their prompts are counted by the base model's adapter (checked on the sample files: the same image, video, and audio counts as the base model):
 
-- JoyAI-VL-Interaction (`jdopensource/JoyAI-VL-Interaction`, `qwen3_vl`): 192 image and 11,200 video tokens, as Qwen3-VL. Its live system ([GitHub](https://github.com/jd-opensource/JoyAI-VL-Interaction), `services/webinfer/live_adapter.py`) sends a new request about once a second with the frames of the current chunk (200 frames by default, at most 262,144 pixels each) and text summaries of earlier ones, and the model answers with a silence, response, or delegate signal. That loop is not modelled; `analyze` counts any one request you write out.
+- JoyAI-VL-Interaction (`jdopensource/JoyAI-VL-Interaction`, `qwen3_vl`): 192 image and 11,200 video tokens, as Qwen3-VL. Its live system ([GitHub](https://github.com/jd-opensource/JoyAI-VL-Interaction), `services/webinfer/live_adapter.py`) sends a new request about once a second with the frames of the current chunk (100 frames in its start script, at most 262,144 pixels each) and text summaries of earlier ones, and the model answers with a silence, response, or delegate signal. `mllm-tokens live` simulates that loop ([Streaming](streaming.md#joyai-vl-interactions-request-loop-live)); `analyze` counts any one request you write out.
 - DuplexOmni (`MuyeHuang/DuplexOmni`, `qwen3_omni_moe`): 192 image, 11,200 video, and 325 audio tokens, as Qwen3-Omni. Its duplex serving stack ([GitHub](https://github.com/MuyeHuang/DuplexOmni)) is not modelled.
 - Sage-Interaction (`internlm/Sage-Interaction`, MiniCPM-o 4.5 architecture, `--trust-remote-code`): 64 image, 1,664 video, and 250 audio tokens, as MiniCPM-o 4.5. Its duplex code is MiniCPM-o 4.5's (its `modeling_minicpmo.py` differs only in how audio embeddings are placed and the `use_tts_template` default; it adds a `<|delegate|>` token), so `mllm-tokens stream internlm/Sage-Interaction` gives the same timeline: 79 tokens per listening second and 98 per speaking second ([Streaming](streaming.md)).
 

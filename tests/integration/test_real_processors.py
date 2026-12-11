@@ -568,3 +568,20 @@ def test_soundtrack_option(model_id, remote_code, tmp_path) -> None:
         # about 10-13 audio tokens per second of soundtrack
         assert 6 * 9 <= soundtrack.tokens <= 6 * 14
     assert report.total_tokens > without.total_tokens + soundtrack.tokens - 1
+
+
+def test_joyai_live_loop_counts_with_its_processor() -> None:
+    from mllm_tokens.live_loop import live_timeline
+
+    timeline = live_timeline("jdopensource/JoyAI-VL-Interaction", seconds=300)
+    # 1280x720 frames are sent at 682x384: 21 x 12 tokens of 32 px.
+    assert timeline.frame_tokens == 252
+    first, second = timeline.requests[:2]
+    assert first.prompt_tokens > timeline.system_tokens + 252
+    # One more second: the reply, the frame, and its time marker.
+    assert 252 < second.prompt_tokens - first.prompt_tokens < 252 + 30
+    assert second.cached_tokens >= first.prompt_tokens - 16
+    # The first summary enters at 100 s, with 9 frames carried over.
+    assert timeline.requests[100].event == "summary"
+    assert timeline.requests[100].frames == 10
+    assert 0.9 < timeline.cache_hit_rate < 1

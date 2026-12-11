@@ -68,6 +68,12 @@ class TurnsFormat(StrEnum):
     html = "html"
 
 
+class LiveFormat(StrEnum):
+    table = "table"
+    json = "json"
+    csv = "csv"
+
+
 class WindowArg(StrEnum):
     off = "off"
     basic = "basic"
@@ -718,6 +724,147 @@ def stream(
             TurnsFormat.html: timeline.to_html,
         }
         _emit(renderers[fmt](), output)
+
+
+@app.command()
+def live(
+    model: Annotated[
+        str,
+        typer.Argument(help="JoyAI-VL-Interaction (or a Qwen3-VL-family) model."),
+    ] = "jdopensource/JoyAI-VL-Interaction",
+    media: Annotated[
+        Path | None,
+        typer.Option(
+            "--media", help="Video to stream (its length and frame size).",
+            exists=True, dir_okay=False,
+        ),
+    ] = None,
+    seconds: Annotated[
+        float | None,
+        typer.Option("--seconds", min=0, help="Stream length without --media."),
+    ] = None,
+    frame_size: Annotated[
+        str, typer.Option("--frame-size", help="Without --media: WIDTHxHEIGHT.")
+    ] = "1280x720",
+    frame_pixels: Annotated[
+        int,
+        typer.Option(
+            "--frame-pixels",
+            min=1,
+            help="Frames are resized to at most N pixels.",
+        ),
+    ] = 262144,
+    chunk: Annotated[
+        int, typer.Option("--chunk", min=1, help="Frames per chunk (CHUNK).")
+    ] = 100,
+    compress_every: Annotated[
+        int,
+        typer.Option(
+            "--compress-every", min=1,
+            help="Summaries per long-term memory block (COMPRESS_EVERY_N_CHUNKS).",
+        ),
+    ] = 5,
+    async_lead: Annotated[
+        int,
+        typer.Option(
+            "--async-lead", min=0,
+            help="Background summary lead in frames "
+            "(ASYNC_SUMMARY_LEAD_FRAMES; 0: off).",
+        ),
+    ] = 10,
+    summary_tokens: Annotated[
+        int, typer.Option("--summary-tokens", min=0, help="Tokens of a chunk summary.")
+    ] = 3000,
+    memory_tokens: Annotated[
+        int,
+        typer.Option(
+            "--memory-tokens", min=0, help="Tokens of a long-term memory block."
+        ),
+    ] = 2000,
+    memory_window: Annotated[
+        int,
+        typer.Option("--memory-window", min=0, help="Long-term memory blocks kept."),
+    ] = 15,
+    reply_tokens: Annotated[
+        int, typer.Option("--reply-tokens", min=0, help="Tokens of a spoken reply.")
+    ] = 256,
+    speak: Annotated[
+        list[str] | None,
+        typer.Option("--speak", help="START-END seconds in which the model speaks."),
+    ] = None,
+    text: Annotated[
+        list[str] | None,
+        typer.Option("--text", help="SECOND:TEXT, a user query sent in that second."),
+    ] = None,
+    block_size: Annotated[
+        int, typer.Option("--block-size", min=1, help="Prefix-cache block size.")
+    ] = 16,
+    output_format: Annotated[
+        LiveFormat | None,
+        typer.Option(
+            "--format", "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Simulate JoyAI-VL-Interaction's live loop: one fresh request per second.
+
+    Each request holds the system prompt, the current chunk's frames and
+    replies, and the summaries of earlier chunks; prefix caching reuses the
+    previous request until the chunk or the memory changes. Summary and
+    reply lengths are inputs; the rest is counted with the processor.
+    """
+    from mllm_tokens.live_loop import live_timeline
+    from mllm_tokens.streaming import parse_ranges, parse_texts
+    from mllm_tokens.sweep import parse_size
+
+    try:
+        size = parse_size(frame_size)
+        ranges = parse_ranges(speak or [])
+        texts = parse_texts(text or [])
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    if media is None and not seconds:
+        raise typer.BadParameter("give --media or --seconds")
+    try:
+        timeline = live_timeline(
+            model,
+            seconds=seconds,
+            media=media,
+            frame_size=size,
+            max_pixels=frame_pixels,
+            chunk=chunk,
+            compress_every=compress_every,
+            async_lead=async_lead,
+            summary_tokens=summary_tokens,
+            memory_tokens=memory_tokens,
+            memory_window=memory_window,
+            reply_tokens=reply_tokens,
+            speak=ranges,
+            text=texts,
+            block_size=block_size,
+            kv_cache_dtype=kv_dtype,
+        )
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {".json": LiveFormat.json, ".csv": LiveFormat.csv}.get(
+        suffix, LiveFormat.table
+    )
+    if fmt is LiveFormat.table:
+        console = _file_console(output) if output else Console()
+        try:
+            timeline.show(console=console)
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    else:
+        render = timeline.to_json if fmt is LiveFormat.json else timeline.to_csv
+        _emit(render(), output)
 
 
 @app.command()

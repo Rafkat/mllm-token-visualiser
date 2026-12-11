@@ -14,6 +14,6 @@ Each page covers one use of `mllm-token-visualiser`.
 | [What fits](fit.md) | Find the most images or the longest video or audio that fits a context, KV-cache, or GPU memory budget (`fit`) |
 | [Conversation sets](conversations.md) | Get statistics across many conversations, per message and turn, with prefix-cache reuse (`conversations`) |
 | [Turn-by-turn growth](turns.md) | Follow a chat's context and KV cache message by message (`turns`) |
-| [Streaming](streaming.md) | Simulate MiniCPM-o 4.5's full-duplex live mode second by second (`stream`) |
+| [Streaming](streaming.md) | Simulate MiniCPM-o 4.5's full-duplex live mode second by second (`stream`), and JoyAI-VL-Interaction's per-second request loop (`live`) |
 | [Python API](python-api.md) | Use the library from Python |
 | [Development](development.md) | Architecture, tests, and release checks for contributors |

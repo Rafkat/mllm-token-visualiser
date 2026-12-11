@@ -1120,6 +1120,85 @@ def print_stream(
     console.print(render_stream(timeline, **options))
 
 
+def render_live(timeline: Any) -> RenderableType:
+    """Summary and per-chunk table of a ``LiveTimeline`` (JoyAI live loop)."""
+    requests = timeline.requests
+    settings = timeline.settings
+    width, height = settings["sent_frame_size"]
+    lines = [
+        f"{len(requests):,} requests, one per second; each frame sent at "
+        f"{width}×{height} = {timeline.frame_tokens:,} image tokens; system "
+        f"prompt {timeline.system_tokens:,} tokens.",
+    ]
+    if requests:
+        peak = max(requests, key=lambda r: r.prompt_tokens)
+        lines.append(
+            f"Longest request: {peak.prompt_tokens:,} tokens at {peak.index:,} s "
+            f"({peak.frames:,} frames, {peak.memory_tokens:,} memory tokens; KV "
+            f"cache {format_bytes(peak.kv_cache_bytes)})."
+        )
+        rate = timeline.cache_hit_rate or 0
+        lines.append(
+            f"Prompt tokens over all requests: {timeline.prompt_tokens:,}; "
+            f"computed with prefix caching: {timeline.new_tokens:,} "
+            f"({rate:.0%} reused)."
+        )
+    over = timeline.first_over_context()
+    if over is not None:
+        lines.append(
+            f"⚠ Passes the {timeline.max_position_embeddings:,}-token context "
+            f"at {over.index:,} s."
+        )
+
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    for column in ("Chunk", "Seconds", "Frames", "Memory", "First", "Last"):
+        table.add_column(column, justify="right")
+    table.add_column("Computed", justify="right")
+    table.add_column("Events")
+    chunks: dict[int, list[Any]] = {}
+    for request in requests:
+        chunks.setdefault(request.chunk, []).append(request)
+    for index, group in chunks.items():
+        events = sorted({r.event for r in group if r.event and r.event != "chunk"})
+        memory = sorted({r.memory_tokens for r in group})
+        table.add_row(
+            str(index),
+            f"{group[0].index:,}–{group[-1].index + 1:,}",
+            f"{group[0].frames}–{group[-1].frames}",
+            (
+                "–".join(f"{m:,}" for m in memory)
+                if len(memory) < 3
+                else f"≤{memory[-1]:,}"
+            ),
+            f"{group[0].prompt_tokens:,}",
+            f"{group[-1].prompt_tokens:,}",
+            f"{sum(r.new_tokens for r in group):,}",
+            ", ".join(events),
+        )
+    return Group(
+        Rule(
+            Text(f"Live request loop: {timeline.model_id}", style="bold"),
+            align="left",
+        ),
+        *(Text(line) for line in lines),
+        table,
+        Text(
+            "First/Last: prompt tokens of the chunk's first and last request. "
+            "Computed: prompt tokens not in the prefix cache, summed over the "
+            "chunk. Memory: summary and long-term memory tokens, at the given "
+            f"lengths ({settings['summary_tokens']:,} per summary, "
+            f"{settings['memory_tokens']:,} per memory block).",
+            style="dim",
+        ),
+    )
+
+
+def print_live(timeline: Any, *, console: Console | None = None) -> None:
+    """Print a ``LiveTimeline``."""
+    console = console or Console()
+    console.print(render_live(timeline))
+
+
 def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> RenderableType:
     """Table of a ``GpuMemoryEstimate``: weights, KV cache, activations."""
     table = Table(box=None, padding=(0, 2), show_edge=False)

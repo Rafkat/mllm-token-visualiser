@@ -29,7 +29,7 @@ The library distinguishes user text, modality positions, chat-template overhead,
 | NVIDIA Nemotron 3 Nano Omni FP8 | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | LiquidAI LFM3-Omni | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
 | Tencent WeMM-Video (2B, 4B, 9B, 35B-A3B) | ✅ | ✅ | ✅ | ✅ | Implemented (remote code) |
-| JoyAI-VL-Interaction (Qwen3-VL based) | ✅ | ✅ | ✅ | — | Implemented (prompts; its live loop is not modelled) |
+| JoyAI-VL-Interaction (Qwen3-VL based) | ✅ | ✅ | ✅ | — | Implemented (prompts, and its live request loop: `live`) |
 | DuplexOmni (Qwen3-Omni based) | ✅ | ✅ | ✅ | ✅ | Implemented (prompts; its live loop is not modelled) |
 | InternLM Sage-Interaction (MiniCPM-o 4.5 based) | ✅ | ✅ | ✅ | ✅ | Implemented, with `stream` (remote code) |
 
@@ -87,6 +87,7 @@ Each use has its own page:
 | `mllm-tokens conversations` | Which conversations and messages take the most tokens across a set, and how much could a prefix cache reuse? | [Conversation sets](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/conversations.md) |
 | `mllm-tokens turns` | How do the context and KV cache grow message by message in a chat that keeps its cache? | [Turn-by-turn growth](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/turns.md) |
 | `mllm-tokens stream` | How does MiniCPM-o 4.5's context grow in full-duplex live mode? | [Streaming](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/streaming.md) |
+| `mllm-tokens live` | How long are JoyAI-VL-Interaction's per-second live requests, and how much does prefix caching save? | [Streaming](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/streaming.md#joyai-vl-interactions-request-loop-live) |
 
 Also: [Supported models](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/models.md) · [KV-cache estimation](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/kv-cache.md) · [Python API](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/python-api.md) · [Installation](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/installation.md) · [Development](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/development.md) · [all documentation](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/README.md)
 
