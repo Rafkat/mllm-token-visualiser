@@ -74,6 +74,11 @@ class WindowArg(StrEnum):
     context = "context"
 
 
+class MemoryFormat(StrEnum):
+    table = "table"
+    json = "json"
+
+
 class FitFormat(StrEnum):
     table = "table"
     json = "json"
@@ -181,6 +186,14 @@ MaxSlicesOpt = Annotated[
         "--max-slice-nums",
         min=1,
         help="MiniCPM-o: most slices per image (processor default 9; 1: none).",
+    ),
+]
+WeightsDtypeOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--weights-dtype",
+        help="Count floating-point weights at this dtype (bfloat16, float16, "
+        "float32, float8) instead of the checkpoint's.",
     ),
 ]
 DtypeOpt = Annotated[
@@ -856,6 +869,15 @@ def fit(
         str | None,
         typer.Option("--memory", help="KV-cache budget, e.g. 8GiB or 500MB."),
     ] = None,
+    gpu_memory: Annotated[
+        str | None,
+        typer.Option(
+            "--gpu-memory",
+            help="GPU memory for weights, KV cache, and activations (estimate), "
+            "e.g. 12GiB.",
+        ),
+    ] = None,
+    weights_dtype: WeightsDtypeOpt = None,
     context: Annotated[
         int | None,
         typer.Option("--context", min=1, help="Context length instead of the model's."),
@@ -905,8 +927,10 @@ def fit(
 ) -> None:
     """Find the most images, or seconds of video or audio, that fit.
 
-    The budget is the model's context length (or --context), or the tokens
-    whose KV cache fits in --memory, whichever is smaller, minus --reserve.
+    The budget is the model's context length (or --context), the tokens
+    whose KV cache fits in --memory, or the tokens whose weights, KV cache,
+    and activations fit in --gpu-memory, whichever is smallest, minus
+    --reserve.
     Every count is an exact analysis of a synthetic input; no media files
     are needed.
     """
@@ -918,6 +942,7 @@ def fit(
         image_size = parse_size(size)
         frame_size = parse_size(video_size)
         memory_bytes = parse_bytes(memory) if memory else None
+        gpu_bytes = parse_bytes(gpu_memory) if gpu_memory else None
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
 
@@ -937,6 +962,8 @@ def fit(
         modality.value,
         context=context,
         memory_bytes=memory_bytes,
+        gpu_memory_bytes=gpu_bytes,
+        weights_dtype=weights_dtype,
         reserve=reserve,
         size=image_size,
         video_size=frame_size,
@@ -970,6 +997,93 @@ def fit(
     else:
         _emit(report.to_json(), output)
     if all(result.error for result in report.results):
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def memory(
+    model: Annotated[str, typer.Argument(help="Hugging Face model ID or path.")],
+    content: ContentArg = None,
+    system: SystemOpt = None,
+    messages_file: MessagesOpt = None,
+    new_tokens: Annotated[
+        int,
+        typer.Option("--new-tokens", min=0, help="Tokens to generate (KV cache)."),
+    ] = 0,
+    gpu: Annotated[
+        str | None,
+        typer.Option("--gpu", help="Compare with this GPU memory, e.g. 12GiB."),
+    ] = None,
+    weights_dtype: WeightsDtypeOpt = None,
+    output_format: Annotated[
+        MemoryFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Estimate the GPU memory to run one prompt: weights, KV cache, and
+    activations. Looks up the checkpoint's parameter counts (no weights are
+    downloaded); the activations are an estimate measured on a few models."""
+    from mllm_tokens.analyzer import Analyzer
+    from mllm_tokens.display import render_gpu_memory
+    from mllm_tokens.fit import parse_bytes
+
+    try:
+        gpu_bytes = parse_bytes(gpu) if gpu else None
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    messages = build_messages(content, system, messages_file)
+    options = _options(
+        max_slice_nums,
+        num_frames,
+        video_fps,
+        soundtrack,
+        frame_cap,
+        min_pixels,
+        max_pixels,
+    )
+    analyzer = Analyzer.from_pretrained(
+        model,
+        trust_remote_code=trust_remote_code,
+        **({"options": options} if options else {}),
+    )
+    report = analyzer.analyze(messages, kv_cache_dtype=kv_dtype)
+    estimate = analyzer.estimate_gpu_memory(
+        report,
+        new_tokens=new_tokens,
+        weights_dtype=weights_dtype,
+        kv_cache_dtype=kv_dtype,
+    )
+    fmt = output_format or (
+        MemoryFormat.json
+        if output and output.suffix.lower() == ".json"
+        else MemoryFormat.table
+    )
+    if fmt is MemoryFormat.json:
+        data = {**estimate.to_dict(), "gpu_bytes": gpu_bytes}
+        _emit(json.dumps(data, indent=2), output)
+    else:
+        console = _file_console(output) if output else Console()
+        try:
+            console.print(render_gpu_memory(estimate, gpu_bytes))
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    if gpu_bytes is not None and estimate.total_bytes > gpu_bytes:
         raise typer.Exit(code=1)
 
 

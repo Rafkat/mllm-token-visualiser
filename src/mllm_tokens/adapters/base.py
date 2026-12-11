@@ -43,6 +43,10 @@ class ModelAdapter(ABC):
     # Processing options this adapter accepts (see ``Analyzer.from_pretrained``).
     OPTIONS: tuple[str, ...] = ()
 
+    # Prefill activation peak per prompt token, in vectors of the text
+    # hidden_size (see mllm_tokens.gpu_memory); None: not measured.
+    ACTIVATION_VECTORS_PER_TOKEN: float | None = None
+
     @classmethod
     def load_processor(
         cls, model_id: str, *, trust_remote_code: bool = False, **kwargs: Any

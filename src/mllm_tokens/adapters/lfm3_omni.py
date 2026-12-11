@@ -19,6 +19,8 @@ class Lfm3OmniAdapter(QwenAdapter):
     """
 
     OPTIONS = (*QwenAdapter.OPTIONS, SOUNDTRACK_OPTION)
+    # Measured on LFM3-Omni-2B (scripts/frame_count_check.py).
+    ACTIVATION_VECTORS_PER_TOKEN = 28.8
     ASSUMPTIONS = QwenAdapter.ASSUMPTIONS + (
         "Processed with the checkpoint's processor defaults, as in the model "
         "card: video at 2 fps (4 to 384 frames) without its soundtrack "

@@ -58,6 +58,7 @@ from mllm_tokens import (
 | `analyzer.analyze(messages, add_generation_prompt=True, kv_cache_dtype="bfloat16")` | Returns a `TokenReport` ([Analysing a prompt](analyze.md)). |
 | `analyzer.analyze_prompt(text, images=..., videos=..., audios=...)` | The same for one user message. |
 | `analyzer.kv_cache_bytes(tokens, dtype="bfloat16")` | The KV-cache estimate for any context length ([KV-cache estimation](kv-cache.md)). |
+| `analyzer.estimate_gpu_memory(report_or_tokens, new_tokens=0, weights_dtype=None)` | Weights + KV cache + activations, a `GpuMemoryEstimate` with `total_bytes` ([Total GPU memory](kv-cache.md#total-gpu-memory-memory-fit---gpu-memory)); looks up the checkpoint's parameter counts, no weights downloaded. |
 
 Each command has a module with the same function and result:
 

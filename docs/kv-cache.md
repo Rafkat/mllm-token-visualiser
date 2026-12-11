@@ -56,5 +56,51 @@ This matches the bytes held by a real `DynamicCache` exactly: we checked E2B, E4
 
 Gemma 4's layouts were checked against a real `DynamicCache`, and the hybrid Qwen3.5, Qwen4, and LFM3-Omni layouts against the cache Transformers builds for a small model with the same layer pattern; details are with each model in [Supported models](models.md). Where layers have windows, the cache stops growing linearly: `fit --memory` therefore asks the adapter for the cache size at each length (`Analyzer.kv_cache_bytes`) rather than dividing by an average per token.
 
-All values are architectural estimates. They exclude model weights, encoder activations, temporary attention buffers, framework overhead, and allocator fragmentation.
+All values are architectural estimates. They exclude model weights, encoder activations, temporary attention buffers, framework overhead, and allocator fragmentation; for weights and activations, see [Total GPU memory](#total-gpu-memory-memory-fit---gpu-memory).
 
+## Total GPU memory (`memory`, `fit --gpu-memory`)
+
+The KV cache is one part of what a GPU needs. `mllm-tokens memory` estimates all three parts for one prompt, and `fit --gpu-memory` finds the largest input whose total fits a card:
+
+- **Weights**: the checkpoint's parameter counts per dtype, from the Hub's safetensors metadata (or the headers of a local folder's `.safetensors` files). No weights are downloaded. `--weights-dtype bfloat16` counts floating-point weights at that dtype, as when a checkpoint is loaded with `dtype=...`. The whole checkpoint is counted, including parts a run may not load, such as an omni model's speech decoder or multi-token-prediction layers.
+- **KV cache**: as above, for the prompt plus `--new-tokens`.
+- **Activations**: the transient peak of the prefill (vision encoder and decoder), estimated as prompt tokens × vectors per token × the text `hidden_size` × 2 bytes. The vectors per token were measured per family; families without a measurement use the largest measured value, 80.
+
+```bash
+mllm-tokens memory Qwen/Qwen3-VL-8B-Instruct examples/assets/video_sample.mp4 "Describe." --new-tokens 512 --gpu 24GiB
+mllm-tokens fit video -m Qwen/Qwen3.5-9B -m google/gemma-4-e4b-it --gpu-memory 24GiB
+```
+
+In Python:
+
+```python
+from mllm_tokens import Analyzer, Message, Text, Video
+
+analyzer = Analyzer.from_pretrained("Qwen/Qwen3-VL-8B-Instruct")
+report = analyzer.analyze(
+    [Message.user(Video("examples/assets/video_sample.mp4"), Text("Describe."))]
+)
+estimate = analyzer.estimate_gpu_memory(report, new_tokens=512)
+print(estimate.weights_bytes, estimate.kv_cache_bytes, estimate.activation_bytes)
+print(estimate.total_bytes / 2**30, "GiB")
+```
+
+The activation factors come from `scripts/frame_count_check.py`, which records `torch.cuda.max_memory_allocated` while each model answers video prompts. That was 70 runs on an RTX 4070, with bfloat16 weights, batch 1, SDPA attention, Transformers 5.26.0, and 0.6k to 13k prompt tokens. In every model the peak grew linearly with the prompt, and the weights from the parameter counts matched the peak at zero tokens to within 0.1 GiB:
+
+| Model | Weights | Vectors per token | Estimate − measured peak |
+|---|---:|---:|---:|
+| Qwen3-VL-2B (Qwen3-VL) | 3.96 GiB | 28.0 | −0.03 to +0.01 GiB |
+| Qwen3.5-2B (Qwen3.5) | 4.24 GiB | 40.8 | +0.04 to +0.16 GiB |
+| WeMM-Video-2B | 6.12 GiB | 41.9 | −0.02 to −0.01 GiB |
+| LFM3-Omni-2B | 4.04 GiB | 28.8 | −0.02 to −0.01 GiB |
+| Gemma 4 E2B (Gemma 4) | 9.54 GiB | 77.6 | +0.02 to +0.03 GiB |
+
+Qwen3.5's estimate is high because its checkpoint has multi-token-prediction weights that the run does not load. Gemma 4 E2B ran out of memory at 128 frames (9,391 prompt tokens), where the estimate is 11.7 GiB on the 12 GiB card.
+
+Read the estimate with its limits:
+
+- The factors were measured on 2B-class models. A larger model in the same family has the same vision encoder and a wider decoder, so its factor per hidden-size vector is probably smaller, and the estimate errs high.
+- Text-only prompts skip the vision encoder; the estimate probably errs high for them too.
+- Qwen4, Gemma 4 12B, Qwen3-Omni, MiniCPM-o, and Nemotron have no measurement; their activations use the largest factor, 80.
+- The total is what PyTorch allocates at the peak. The CUDA context and memory the allocator keeps cached add to what `nvidia-smi` shows, typically a few hundred MiB.
+- Other attention kernels, batch sizes, quantisation, and serving engines such as vLLM, which reserves a fixed share of the card, are not modelled.

@@ -1120,6 +1120,61 @@ def print_stream(
     console.print(render_stream(timeline, **options))
 
 
+def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> RenderableType:
+    """Table of a ``GpuMemoryEstimate``: weights, KV cache, activations."""
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Part")
+    table.add_column("Memory", justify="right")
+    table.add_column("How", overflow="fold")
+    weights = "checkpoint parameter counts"
+    if estimate.weights_dtype:
+        weights += f", floating point at {estimate.weights_dtype}"
+    tokens = estimate.prompt_tokens + estimate.new_tokens
+    calibrated = "measured" if estimate.activation_calibrated else "not measured"
+    rows = (
+        ("Weights", estimate.weights_bytes, weights),
+        ("KV cache", estimate.kv_cache_bytes, f"{tokens:,} positions"),
+        (
+            "Activations",
+            estimate.activation_bytes,
+            f"{estimate.prompt_tokens:,} prompt tokens × "
+            f"{estimate.activation_vectors_per_token:g} hidden-size vectors "
+            f"({calibrated} for this family)",
+        ),
+    )
+    for name, value, how in rows:
+        table.add_row(name, format_bytes(value), how)
+    table.add_row(Text("Total", style="bold"), format_bytes(estimate.total_bytes), "")
+    parts: list[RenderableType] = [
+        Rule(Text(f"GPU memory: {estimate.model_id}", style="bold"), align="left"),
+        table,
+    ]
+    if gpu_bytes is not None:
+        left = gpu_bytes - estimate.total_bytes
+        if left >= 0:
+            parts.append(
+                Text(f"✓ Fits in {format_bytes(gpu_bytes)}: {format_bytes(left)} left.")
+            )
+        else:
+            parts.append(
+                Text(
+                    f"✗ Over {format_bytes(gpu_bytes)} by {format_bytes(-left)}.",
+                    style="bold",
+                )
+            )
+    parts.append(
+        Text(
+            "An estimate: the weights are the whole checkpoint (parts a run "
+            "does not load, such as a speech decoder, are included); the "
+            "activations are the prefill peak, measured on 2B-class models "
+            "with video prompts (bfloat16, batch 1, SDPA); the CUDA context "
+            "and cached allocator memory add a few hundred MiB.",
+            style="dim",
+        )
+    )
+    return Group(*parts)
+
+
 def render_fit(report: Any) -> RenderableType:
     """Table of a ``FitReport``: the largest input per model."""
     unit = {"image": "images", "video": "s", "audio": "s"}[report.modality]
@@ -1217,6 +1272,17 @@ def render_fit(report: Any) -> RenderableType:
                     "the whole video."
                 )
             )
+        if result.weights_bytes is not None:
+            calibrated = "" if result.activation_calibrated else ", not measured"
+            notes.append(
+                Text(
+                    f"ⓘ {result.model_id}: GPU budget after "
+                    f"{format_bytes(result.weights_bytes)} of weights; "
+                    f"activations {format_bytes(result.activation_bytes_per_token)} "
+                    f"per prompt token (estimate{calibrated}).",
+                    style="dim",
+                )
+            )
         if result.max_amount == 0 and result.probes:
             first = result.probes[0]
             notes.append(
@@ -1231,8 +1297,10 @@ def render_fit(report: Any) -> RenderableType:
         table,
         *notes,
         Text(
-            "Budget: the smallest of the model's context, --context, and the "
-            "tokens whose KV cache fits in --memory (named in brackets), minus "
+            "Budget: the smallest of the model's context, --context, the "
+            "tokens whose KV cache fits in --memory, and the tokens whose "
+            "weights, KV cache, and activations fit in --gpu-memory (named in "
+            "brackets), minus "
             "--reserve; the JSON output has each limit. Tokens and "
             "KV cache are for the whole prompt at the largest input that fits; "
             "'+' means the search limit (--max) still fits. Each count is an "

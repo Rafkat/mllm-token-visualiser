@@ -83,6 +83,28 @@ class Analyzer:
         except (AttributeError, TypeError, ValueError, KeyError):
             return None
 
+    def estimate_gpu_memory(
+        self,
+        prompt: TokenReport | int,
+        *,
+        new_tokens: int = 0,
+        weights_dtype: str | None = None,
+        kv_cache_dtype: str = "bfloat16",
+    ) -> Any:
+        """Weights + KV cache + activations to run ``prompt`` (a report or a
+        token count) and generate ``new_tokens``; a
+        ``mllm_tokens.gpu_memory.GpuMemoryEstimate``. Looks up the
+        checkpoint's parameter counts on the Hub (no weights downloaded)."""
+        from mllm_tokens.gpu_memory import estimate_gpu_memory
+
+        return estimate_gpu_memory(
+            self,
+            prompt,
+            new_tokens=new_tokens,
+            weights_dtype=weights_dtype,
+            kv_cache_dtype=kv_cache_dtype,
+        )
+
     def analyze_prompt(
         self,
         text: str,

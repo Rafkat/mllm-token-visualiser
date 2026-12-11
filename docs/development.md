@@ -25,6 +25,7 @@ src/mllm_tokens/
 ├── streaming.py         MiniCPM-o full-duplex simulation
 ├── sweep.py             token growth over size or duration
 ├── fit.py               what fits a context or memory budget
+├── gpu_memory.py        weights + KV cache + activations estimate
 ├── registry.py          adapter selection
 ├── templates/           report, conversations, turns, stream, and sweep pages
 └── adapters/

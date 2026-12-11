@@ -29,6 +29,8 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
         "and its token count comes from media_metadata.",
     )
     OPTIONS = (*Qwen3_5Adapter.OPTIONS, SOUNDTRACK_OPTION)
+    # Measured on WeMM-Video-2B (scripts/frame_count_check.py).
+    ACTIVATION_VECTORS_PER_TOKEN = 41.9
 
     def _video_template_kwargs(self, messages):
         # WeMMProcessor (remote code) takes processor arguments directly and

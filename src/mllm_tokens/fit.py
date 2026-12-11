@@ -3,10 +3,11 @@
 ``fit`` works backwards from ``sweep``: given a budget, it finds the
 largest input that fits, as a number of images of one size in one prompt,
 or seconds of video or audio. The budget is the model's context length
-(``max_position_embeddings``), a ``context`` override, or the most tokens
+(``max_position_embeddings``), a ``context`` override, the most tokens
 whose KV cache fits in ``memory_bytes`` (from the model's layer layout, see
-``Analyzer.kv_cache_bytes``), whichever is smallest, minus ``reserve`` tokens
-kept for the answer.
+``Analyzer.kv_cache_bytes``), or the most tokens whose weights, KV cache, and
+activations fit in ``gpu_memory_bytes`` (see ``mllm_tokens.gpu_memory``),
+whichever is smallest, minus ``reserve`` tokens kept for the answer.
 
 Each probe is an exact analysis of a synthetic input (see ``sweep``). The
 search assumes the prompt does not shrink as the input grows. Images grow
@@ -104,6 +105,9 @@ class FitResult:
     shorter_error: str | None = None
     probes: tuple[FitProbe, ...] = ()
     kv_cache_bytes_per_token: int | None = None
+    weights_bytes: int | None = None
+    activation_bytes_per_token: int | None = None
+    activation_calibrated: bool | None = None
     error: str | None = None
 
     @property
@@ -185,6 +189,8 @@ def fit(
     *,
     context: int | None = None,
     memory_bytes: int | None = None,
+    gpu_memory_bytes: int | None = None,
+    weights_dtype: str | None = None,
     reserve: int = 0,
     size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
     video_size: tuple[int, int] = DEFAULT_VIDEO_SIZE,
@@ -218,6 +224,8 @@ def fit(
     settings: dict[str, Any] = {
         "context": context,
         "memory_bytes": memory_bytes,
+        "gpu_memory_bytes": gpu_memory_bytes,
+        "weights_dtype": weights_dtype,
         "reserve": reserve,
         "max_amount": limit,
         "prompt": prompt,
@@ -251,6 +259,8 @@ def fit(
                     limit=limit,
                     context=context,
                     memory_bytes=memory_bytes,
+                    gpu_memory_bytes=gpu_memory_bytes,
+                    weights_dtype=weights_dtype,
                     reserve=reserve,
                     prompt=prompt,
                     kv_cache_dtype=kv_cache_dtype,
@@ -312,6 +322,8 @@ def _fit_one(
     prompt,
     kv_cache_dtype,
     on_probe,
+    gpu_memory_bytes=None,
+    weights_dtype=None,
 ) -> FitResult:
     probes: dict[int, FitProbe] = {}
     budget: dict[str, int] = {}
@@ -334,6 +346,12 @@ def _fit_one(
                 budget["memory"] = _memory_tokens(
                     analyzer, memory_bytes, state["per_token"], kv_cache_dtype
                 )
+            if gpu_memory_bytes is not None:
+                gpu = _gpu_budget(
+                    analyzer, model_id, gpu_memory_bytes, weights_dtype, kv_cache_dtype
+                )
+                budget["gpu"] = gpu.pop("tokens")
+                state |= gpu
             if not budget:
                 raise ValueError("unknown context length: give a context or memory")
             state["budget"] = min(budget.values()) - reserve
@@ -388,6 +406,9 @@ def _fit_one(
         shorter_error=shorter_error,
         probes=tuple(probes[a] for a in sorted(probes)),
         kv_cache_bytes_per_token=state["per_token"],
+        weights_bytes=state.get("weights_bytes"),
+        activation_bytes_per_token=state.get("activation_bytes_per_token"),
+        activation_calibrated=state.get("activation_calibrated"),
     )
 
 
@@ -447,23 +468,64 @@ def _memory_tokens(
     """
     size = getattr(analyzer, "kv_cache_bytes", None)
     if callable(size) and size(1, dtype):
-        if size(1, dtype) > memory_bytes:
-            return 0
-        low, high = 1, 2
-        while size(high, dtype) <= memory_bytes:
-            low, high = high, high * 2
-            if high > 2**40:  # the cache stops growing: no memory limit
-                return low
-        while high - low > 1:
-            middle = (low + high) // 2
-            if size(middle, dtype) <= memory_bytes:
-                low = middle
-            else:
-                high = middle
-        return low
+        return _most_tokens(lambda tokens: size(tokens, dtype), memory_bytes)
     if not per_token:
         raise ValueError("no KV-cache size per token for a memory budget")
     return memory_bytes // per_token
+
+
+def model_weights_bytes(model_id: str, weights_dtype: str | None) -> int:
+    """The checkpoint's weight bytes (Hub metadata; no weights downloaded)."""
+    from mllm_tokens.gpu_memory import parameter_counts, weights_bytes
+
+    return weights_bytes(parameter_counts(model_id), weights_dtype=weights_dtype)
+
+
+def _gpu_budget(
+    analyzer: Any,
+    model_id: str,
+    gpu_memory_bytes: int,
+    weights_dtype: str | None,
+    dtype: str,
+) -> dict[str, Any]:
+    """The most tokens whose KV cache and activations fit in the GPU memory
+    left after the weights, with the parts of the estimate."""
+    from mllm_tokens.gpu_memory import activation_bytes_per_token
+
+    weights = model_weights_bytes(model_id, weights_dtype)
+    per_token, calibrated = activation_bytes_per_token(analyzer)
+    size = getattr(analyzer, "kv_cache_bytes", None)
+    if not callable(size) or not size(1, dtype):
+        raise ValueError("no KV-cache layout for a GPU memory budget")
+    left = gpu_memory_bytes - weights
+    tokens = (
+        _most_tokens(lambda t: size(t, dtype) + per_token * t, left) if left > 0 else 0
+    )
+    return {
+        "tokens": tokens,
+        "weights_bytes": weights,
+        "activation_bytes_per_token": per_token,
+        "activation_calibrated": calibrated,
+    }
+
+
+def _most_tokens(cost: Callable[[int], int], limit: int) -> int:
+    """The largest token count whose ``cost`` (growing with the count) is at
+    most ``limit``; 0 when one token is over it."""
+    if cost(1) > limit:
+        return 0
+    low, high = 1, 2
+    while cost(high) <= limit:
+        low, high = high, high * 2
+        if high > 2**40:  # the cost stops growing: no limit
+            return low
+    while high - low > 1:
+        middle = (low + high) // 2
+        if cost(middle) <= limit:
+            low = middle
+        else:
+            high = middle
+    return low
 
 
 def _frames(report: Any) -> int | None:

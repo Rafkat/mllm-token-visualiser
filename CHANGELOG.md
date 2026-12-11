@@ -9,6 +9,15 @@ behaviour).
 
 ### Added
 
+- GPU memory estimate: weights (the checkpoint's parameter counts from the
+  Hub's safetensors metadata, no weights downloaded), KV cache, and prefill
+  activations. `mllm-tokens memory MODEL ...` (`--new-tokens`, `--gpu`,
+  `--weights-dtype`), `fit --gpu-memory 12GiB`, and
+  `Analyzer.estimate_gpu_memory`. Activations per prompt token were
+  measured per family with `scripts/frame_count_check.py` (Qwen3-VL,
+  Qwen3.5, WeMM-Video, LFM3-Omni, Gemma 4; 2B-class models, RTX 4070):
+  the estimate is within 0.16 GiB of every measured peak. Other families
+  use the largest measured factor.
 - `--min-pixels` / `--max-pixels` (`options={"max_pixels": N}`): the
   image pixel range of the Qwen family (Qwen3-VL, Qwen3.5, Qwen4,
   Qwen3-Omni), as the model cards' `min_pixels`/`max_pixels`. Passed as the

@@ -13,6 +13,8 @@ FRAME_CAP_OPTION = "cap_pixels_per_frame"
 
 class Qwen3VLAdapter(QwenAdapter):
     OPTIONS = QwenAdapter.OPTIONS + (FRAME_CAP_OPTION,)
+    # Measured on Qwen3-VL-2B-Instruct (scripts/frame_count_check.py).
+    ACTIVATION_VECTORS_PER_TOKEN = 28.0
     ASSUMPTIONS = QwenAdapter.ASSUMPTIONS + (
         "Video frames are capped as in the reference pipeline (qwen-vl-utils): "
         "at most max_video_tokens (768) tokens per two frames and the "
