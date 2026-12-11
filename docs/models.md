@@ -140,6 +140,38 @@ The counts are exact for any setting, but a model may not cope with a frame coun
 
 These are single runs of small models on a synthetic task: they show that a non-default count can help or hurt, not by how much for a real video.
 
+## Image resolution (`--min-pixels`, `--max-pixels`)
+
+Qwen image processors (Qwen3-VL, Qwen3.5, Qwen4, Qwen3-Omni, and the models built on them) resize each image so its pixel count, width × height, falls in a range. Then they round each side to a multiple of 32 (16 px patches, 2×2 merged into one token). The model cards set this range with `min_pixels` and `max_pixels`. `--min-pixels N` and `--max-pixels N` do the same (in Python, `options={"max_pixels": N}`). A bound you leave out keeps the processor's value. They change images only: the adapters pass them as the image processor's `size` in `images_kwargs`, so video frames keep their own budget (see [Qwen frame cap](#qwen-frame-cap---no-frame-cap)). When images are resized with them, the report warns that the model may behave differently at that resolution.
+
+The 387×516 sample image with Qwen3-VL-8B (transformers 5.26.0):
+
+| Setting | Resized to | Image tokens |
+|---|---|---:|
+| default | 384×512 | 192 |
+| `--max-pixels 100000` | 256×352 | 88 |
+| `--min-pixels 4000000` | 1760×2336 | 4,015 |
+
+Other families size images differently and ignore these options with a warning. Gemma 4 has a fixed token budget per image, MiniCPM-o slices images (`--max-slice-nums`), and Nemotron uses tiles. LFM3-Omni and WeMM-Video have their checkpoints' own image processors and do not take the options yet.
+
+```bash
+mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct examples/assets/image_sample.jpg "Describe." --max-pixels 100000
+mllm-tokens sweep image -m Qwen/Qwen3-VL-8B-Instruct --sizes 640x480,1920x1080 --max-pixels 262144
+```
+
+```python
+from mllm_tokens import Analyzer, Image, Message, Text
+
+analyzer = Analyzer.from_pretrained(
+    "Qwen/Qwen3-VL-8B-Instruct", options={"max_pixels": 100_000}
+)
+report = analyzer.analyze(
+    [Message.user(Image("examples/assets/image_sample.jpg"), Text("Describe."))]
+)
+print(report.image_tokens, report.media[0].properties)
+print(report.warnings)  # notes the non-default resolution
+```
+
 ## Video soundtrack (`--soundtrack`)
 
 By default a video is counted without its audio track. `--soundtrack` counts the track too, the way each omni model's processor puts it next to the frames. It is available on the same commands as the sampling options (in Python: `options={"soundtrack": True}`). The soundtrack is a second media entry for the video: an `audio` entry with the video's path and `"soundtrack": true` in its properties, so audio totals include it and the video's own count is unchanged. A video without an audio track is counted without one, with a warning. Models that cannot take a soundtrack ignore the option with a warning.

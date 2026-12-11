@@ -39,6 +39,14 @@ class Qwen3OmniAdapter(QwenAdapter):
         soundtracks, soundtrack_warnings = self._soundtrack_keys(messages)
 
         template_kwargs = self._video_sampling_kwargs(normalized_messages)
+        image_kwargs = self._image_processor_kwargs(normalized_messages)
+        if image_kwargs:
+            template_kwargs = {
+                "processor_kwargs": {
+                    **template_kwargs.get("processor_kwargs", {}),
+                    **image_kwargs,
+                }
+            }
         if soundtracks:
             inputs = self._apply_with_soundtracks(
                 normalized_messages,

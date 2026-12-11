@@ -157,6 +157,24 @@ FrameCapOpt = Annotated[
         "qwen-vl-utils does (default on).",
     ),
 ]
+MinPixelsOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--min-pixels",
+        min=1,
+        help="Images: resize to at least N pixels (Qwen family; default: the "
+        "processor's).",
+    ),
+]
+MaxPixelsOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--max-pixels",
+        min=1,
+        help="Images: resize to at most N pixels (Qwen family; default: the "
+        "processor's).",
+    ),
+]
 MaxSlicesOpt = Annotated[
     int | None,
     typer.Option(
@@ -204,6 +222,8 @@ def analyze(
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
     frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
     show_template: Annotated[
@@ -225,7 +245,15 @@ def analyze(
         trust_remote_code,
         kv_dtype,
         generation_prompt,
-        _options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
+        _options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
     )
     fmt = output_format or _format_from_suffix(output) or AnalyzeFormat.table
 
@@ -262,6 +290,8 @@ def compare(
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
     frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -283,7 +313,15 @@ def compare(
                 trust_remote_code,
                 kv_dtype,
                 generation_prompt,
-                _options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
+                _options(
+                    max_slice_nums,
+                    num_frames,
+                    video_fps,
+                    soundtrack,
+                    frame_cap,
+                    min_pixels,
+                    max_pixels,
+                ),
             )
         except Exception as error:  # noqa: BLE001 - shown per model, run continues
             results.append((model, f"{type(error).__name__}: {error}"))
@@ -346,6 +384,8 @@ def conversations(
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
     frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -367,7 +407,15 @@ def conversations(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
+        **_load_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
     )
     total = len(items)
     done = 0
@@ -437,6 +485,8 @@ def turns(
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
     frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how the context and KV cache grow message by message.
@@ -452,7 +502,15 @@ def turns(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
+        **_load_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
     )
     count = len(step_indices(messages))
     done = 0
@@ -695,6 +753,8 @@ def sweep(
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
     frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how tokens grow with image size or video/audio duration.
@@ -735,7 +795,15 @@ def sweep(
         fps=fps,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
+        options=_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
         trust_remote_code=trust_remote_code,
         on_point=progress,
     )
@@ -831,6 +899,8 @@ def fit(
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
     frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Find the most images, or seconds of video or audio, that fit.
@@ -874,7 +944,15 @@ def fit(
         max_amount=max_amount,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
+        options=_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
         trust_remote_code=trust_remote_code,
         on_probe=progress,
     )
@@ -1227,14 +1305,20 @@ def _options(
     video_fps: float | None = None,
     soundtrack: bool = False,
     frame_cap: bool = True,
+    min_pixels: int | None = None,
+    max_pixels: int | None = None,
 ) -> dict[str, Any] | None:
     """Adapter options from the CLI flags (see Analyzer.from_pretrained)."""
     if num_frames is not None and video_fps is not None:
         raise typer.BadParameter("give --num-frames or --video-fps, not both")
+    if min_pixels is not None and max_pixels is not None and min_pixels > max_pixels:
+        raise typer.BadParameter("--min-pixels must not be larger than --max-pixels")
     given = {
         "max_slice_nums": max_slice_nums,
         "num_frames": num_frames,
         "video_fps": video_fps,
+        "min_pixels": min_pixels,
+        "max_pixels": max_pixels,
     }
     options = {name: value for name, value in given.items() if value is not None}
     if soundtrack:

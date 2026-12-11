@@ -9,6 +9,13 @@ behaviour).
 
 ### Added
 
+- `--min-pixels` / `--max-pixels` (`options={"max_pixels": N}`): the
+  image pixel range of the Qwen family (Qwen3-VL, Qwen3.5, Qwen4,
+  Qwen3-Omni), as the model cards' `min_pixels`/`max_pixels`. Passed as the
+  image processor's `size` in `images_kwargs`, so video frames are not
+  changed; a bound left out keeps the processor's value. The report warns
+  when images were resized with them. Other families ignore them with a
+  warning.
 - Three real-time interaction models, checked on their processors:
   JoyAI-VL-Interaction (Qwen3-VL based), DuplexOmni (Qwen3-Omni based), and
   Sage-Interaction (MiniCPM-o 4.5 based, remote code). They keep their base

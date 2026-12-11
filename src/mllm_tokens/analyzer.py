@@ -147,6 +147,14 @@ def _with_options(report: TokenReport, adapter: Any) -> TokenReport:
             "sampling: the counts are exact for this input, but the model may "
             "not have been trained on it.",
         )
+    pixels = {k: v for k, v in options.items() if k in ("min_pixels", "max_pixels")}
+    if pixels and report.image_tokens:
+        setting = ", ".join(f"{k}={v:,}" for k, v in pixels.items())
+        warnings += (
+            f"Images resized with {setting} instead of the processor's default "
+            "range: the counts are exact for this input, but the model may "
+            "behave differently at this resolution.",
+        )
     if ignored:
         warnings += (
             f"Option(s) {', '.join(ignored)} do not apply to "

@@ -492,6 +492,36 @@ def test_qwen_frame_cap_matches_qwen_vl_utils(model_id, tmp_path) -> None:
     assert "cap_pixels_per_frame is off" in warnings[0]
 
 
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "Qwen/Qwen3-VL-8B-Instruct",
+        "Qwen/Qwen3.5-9B",
+        "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    ],
+)
+def test_image_pixel_bounds_change_images_only(model_id) -> None:
+    messages = [Message.user(IMAGE, VIDEO, Text("Describe."))]
+
+    def counts(**options):
+        analyzer = Analyzer.from_pretrained(model_id, options=options)
+        report = analyzer.analyze(messages)
+        assert sum(span.tokens for span in report.spans) == report.total_tokens
+        image_processor = analyzer._adapter.processor.image_processor
+        factor = image_processor.patch_size * image_processor.merge_size
+        return report.image_tokens, report.video_tokens, factor, report.warnings
+
+    image, video, factor, _ = counts()
+    small, small_video, _, warnings = counts(max_pixels=100_000)
+    large, large_video, _, _ = counts(min_pixels=4_000_000)
+
+    assert small * factor**2 <= 100_000 < image * factor**2
+    assert large * factor**2 >= 4_000_000 > image * factor**2
+    # images_kwargs leaves the video processor's own size alone
+    assert small_video == large_video == video
+    assert any("max_pixels=100,000" in warning for warning in warnings)
+
+
 SOUNDTRACK_MODELS = [
     ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False),
     ("openbmb/MiniCPM-o-4_5", True),

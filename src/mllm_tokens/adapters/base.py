@@ -33,6 +33,11 @@ VIDEO_SAMPLING_OPTIONS = ("num_frames", "video_fps")
 # frames as the model's processor does. Only omni adapters accept it.
 SOUNDTRACK_OPTION = "soundtrack"
 
+# Image resolution bounds in pixels (width x height), as in the model cards'
+# min_pixels / max_pixels. Only adapters whose processor resizes images to a
+# pixel range accept them.
+IMAGE_PIXEL_OPTIONS = ("min_pixels", "max_pixels")
+
 
 class ModelAdapter(ABC):
     # Processing options this adapter accepts (see ``Analyzer.from_pretrained``).
@@ -64,6 +69,7 @@ class ModelAdapter(ABC):
         self.ignored_options = tuple(sorted(k for k in given if k not in self.OPTIONS))
         self._video_sampling()  # fail early on invalid values
         self._soundtrack()
+        self._image_pixels()
 
     def _video_sampling(self) -> tuple[int | None, float | None]:
         """The ``num_frames`` and ``video_fps`` options; at most one is set."""
@@ -80,6 +86,21 @@ class ModelAdapter(ABC):
                 raise ValueError("video_fps must be greater than zero")
             fps = float(fps)
         return num_frames, fps
+
+    def _image_pixels(self) -> tuple[int | None, int | None]:
+        """The ``min_pixels`` and ``max_pixels`` options."""
+        bounds = []
+        for name in IMAGE_PIXEL_OPTIONS:
+            value = self.options.get(name)
+            if value is not None:
+                if isinstance(value, bool) or int(value) != value or value < 1:
+                    raise ValueError(f"{name} must be a whole number of at least 1")
+                value = int(value)
+            bounds.append(value)
+        low, high = bounds
+        if low is not None and high is not None and low > high:
+            raise ValueError("min_pixels must not be larger than max_pixels")
+        return low, high
 
     def _soundtrack(self) -> bool:
         """The ``soundtrack`` option: count each video's audio track too."""
@@ -209,10 +230,18 @@ class ModelAdapter(ABC):
             return {}
         return {"num_frames": num_frames} if num_frames is not None else {"fps": fps}
 
+    def _image_processor_kwargs(self, messages: Sequence[Any]) -> dict[str, Any]:
+        """Processor keyword arguments for the image options; none by default."""
+        return {}
+
     def _video_template_kwargs(self, messages: Sequence[Any]) -> dict[str, Any]:
-        """``apply_chat_template`` keyword arguments for the sampling options:
-        Transformers takes processor arguments in ``processor_kwargs``."""
-        kwargs = self._video_processor_kwargs(messages)
+        """``apply_chat_template`` keyword arguments for the processing options
+        (video sampling, image size): Transformers takes processor arguments
+        in ``processor_kwargs``."""
+        kwargs = {
+            **self._video_processor_kwargs(messages),
+            **self._image_processor_kwargs(messages),
+        }
         return {"processor_kwargs": kwargs} if kwargs else {}
 
     @abstractmethod
@@ -767,6 +796,15 @@ def _active_ids(input_ids: Any, attention_mask: Any) -> tuple[int, ...]:
 
 def _has_video(messages: Sequence[Any]) -> bool:
     """Whether ``messages`` (``Message`` objects or chat dicts) contain video."""
+    return _has_media(messages, Video, "video")
+
+
+def _has_image(messages: Sequence[Any]) -> bool:
+    """Whether ``messages`` (``Message`` objects or chat dicts) contain images."""
+    return _has_media(messages, Image, "image")
+
+
+def _has_media(messages: Sequence[Any], kind: type, name: str) -> bool:
     for message in messages:
         content = (
             message.get("content", [])
@@ -774,8 +812,8 @@ def _has_video(messages: Sequence[Any]) -> bool:
             else (message.content)
         )
         for item in content if isinstance(content, list | tuple) else ():
-            if isinstance(item, Video) or (
-                isinstance(item, dict) and item.get("type") == "video"
+            if isinstance(item, kind) or (
+                isinstance(item, dict) and item.get("type") == name
             ):
                 return True
     return False
