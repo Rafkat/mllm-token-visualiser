@@ -149,6 +149,14 @@ SoundtrackOpt = Annotated[
         "frames (Qwen3-Omni, LFM3-Omni, WeMM-Video, MiniCPM-o).",
     ),
 ]
+FrameCapOpt = Annotated[
+    bool,
+    typer.Option(
+        "--frame-cap/--no-frame-cap",
+        help="Qwen3-VL, Qwen3.5, Qwen4: cap each video frame's resolution as "
+        "qwen-vl-utils does (default on).",
+    ),
+]
 MaxSlicesOpt = Annotated[
     int | None,
     typer.Option(
@@ -195,6 +203,7 @@ def analyze(
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
     show_template: Annotated[
@@ -216,7 +225,7 @@ def analyze(
         trust_remote_code,
         kv_dtype,
         generation_prompt,
-        _options(max_slice_nums, num_frames, video_fps, soundtrack),
+        _options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
     )
     fmt = output_format or _format_from_suffix(output) or AnalyzeFormat.table
 
@@ -252,6 +261,7 @@ def compare(
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -273,7 +283,7 @@ def compare(
                 trust_remote_code,
                 kv_dtype,
                 generation_prompt,
-                _options(max_slice_nums, num_frames, video_fps, soundtrack),
+                _options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
             )
         except Exception as error:  # noqa: BLE001 - shown per model, run continues
             results.append((model, f"{type(error).__name__}: {error}"))
@@ -335,6 +345,7 @@ def conversations(
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -356,7 +367,7 @@ def conversations(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack),
+        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
     )
     total = len(items)
     done = 0
@@ -425,6 +436,7 @@ def turns(
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how the context and KV cache grow message by message.
@@ -440,7 +452,7 @@ def turns(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack),
+        **_load_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
     )
     count = len(step_indices(messages))
     done = 0
@@ -682,6 +694,7 @@ def sweep(
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how tokens grow with image size or video/audio duration.
@@ -722,7 +735,7 @@ def sweep(
         fps=fps,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps, soundtrack),
+        options=_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
         trust_remote_code=trust_remote_code,
         on_point=progress,
     )
@@ -817,6 +830,7 @@ def fit(
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
     soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Find the most images, or seconds of video or audio, that fit.
@@ -860,7 +874,7 @@ def fit(
         max_amount=max_amount,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps, soundtrack),
+        options=_options(max_slice_nums, num_frames, video_fps, soundtrack, frame_cap),
         trust_remote_code=trust_remote_code,
         on_probe=progress,
     )
@@ -1212,6 +1226,7 @@ def _options(
     num_frames: int | None = None,
     video_fps: float | None = None,
     soundtrack: bool = False,
+    frame_cap: bool = True,
 ) -> dict[str, Any] | None:
     """Adapter options from the CLI flags (see Analyzer.from_pretrained)."""
     if num_frames is not None and video_fps is not None:
@@ -1224,6 +1239,8 @@ def _options(
     options = {name: value for name, value in given.items() if value is not None}
     if soundtrack:
         options["soundtrack"] = True
+    if not frame_cap:
+        options["cap_pixels_per_frame"] = False
     return options or None
 
 

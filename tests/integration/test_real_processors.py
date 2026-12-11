@@ -470,6 +470,28 @@ def test_video_sampling_options(model_id, remote_code) -> None:
         assert frames(video_fps=1)[0] in (24, 25, 26)
 
 
+@pytest.mark.parametrize("model_id", ["Qwen/Qwen3-VL-8B-Instruct", "Qwen/Qwen3.5-9B"])
+def test_qwen_frame_cap_matches_qwen_vl_utils(model_id, tmp_path) -> None:
+    from mllm_tokens.sweep import make_video
+
+    path = tmp_path / "short.mp4"
+    make_video(path, 2, 1280, 720, 4)
+    messages = [Message.user(Video(path), Text("Describe."))]
+
+    def video_tokens(**options):
+        report = Analyzer.from_pretrained(model_id, options=options).analyze(messages)
+        (detail,) = report.media
+        return report.video_tokens, detail.properties["frame_groups"], report.warnings
+
+    # 4 frames at 2 fps, 2 groups. qwen-vl-utils resizes each frame to
+    # 1152x640 (720 tokens a group; measured for Qwen3-VL-8B); uncapped, the
+    # processor keeps them at 1280x704 (880).
+    assert video_tokens() == (1_440, 2, ())
+    tokens, groups, warnings = video_tokens(cap_pixels_per_frame=False)
+    assert (tokens, groups) == (1_760, 2)
+    assert "cap_pixels_per_frame is off" in warnings[0]
+
+
 SOUNDTRACK_MODELS = [
     ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False),
     ("openbmb/MiniCPM-o-4_5", True),

@@ -68,7 +68,7 @@ Each adapter passes the setting the way its processor takes it. Checked on the r
 | Model | Default sampling | `--num-frames` | `--video-fps` | Notes |
 |---|---|---|---|---|
 | Gemma 4 | 32 frames at any length | ✅ (16 → 1,210 tokens, 200 → 15,010) | — ignored with a warning | The processor's fixed `num_frames=32` overrides any rate, so only a count can be set. A video needs at least as many frames as asked for. |
-| Qwen3-VL, Qwen3.5, Qwen4 | 2 fps, 4 to 768 frames | ✅ (the default `fps=2` is cleared) | ✅ | More frames than the file has are accepted and repeat frames. Qwen3.5 and Qwen4 bound the pixels of the whole video, so many frames are each smaller. |
+| Qwen3-VL, Qwen3.5, Qwen4 | 2 fps, 4 to 768 frames | ✅ (the default `fps=2` is cleared) | ✅ | More frames than the file has are accepted and repeat frames. The processor bounds the pixels of the whole video, so many frames are each smaller; each frame is also capped as in `qwen-vl-utils` (see [Qwen frame cap](#qwen-frame-cap---no-frame-cap)). |
 | Qwen3-Omni | 2 fps (the model card's pipeline; the processor alone keeps every source frame) | ✅ | ✅ | Asking for more frames than the file has is an error. |
 | LFM3-Omni | 2 fps, 4 to 384 frames | ✅ | ✅ | The pixel bound keeps tokens near 12,000–13,000 however many frames. |
 | WeMM-Video | 2 fps, 4 to 128 frames | ✅, at most 128 | ✅, at most 128 frames | |
@@ -94,6 +94,29 @@ report = analyzer.analyze(
 print(report.video_tokens, report.media[0].properties["frames_sampled"])
 print(report.warnings)  # notes that the sampling is not the model's default
 ```
+
+### Qwen frame cap (`--no-frame-cap`)
+
+Qwen3-VL's video processor (also used by Qwen3.5, Qwen4, and JoyAI-VL-Interaction) gives a video's whole pixel budget, `size.longest_edge` = 25,165,824 pixels (about 24,576 tokens), to however many frames are sampled. A short clip with few frames then keeps near-native resolution and costs almost as much as a long one. The reference pipeline from the model cards, `qwen-vl-utils`, caps each frame instead: at most 768 tokens per two frames, and the budget shared evenly between frames. Transformers can do the same (`cap_pixels_per_frame=True`). Without it, it warns that the capped behaviour will become the default. The adapters turn the cap on.
+
+Checked on the real processors (transformers 5.26.0, 1280×720 at 4 fps unless noted, video tokens). The reference column is from `qwen-vl-utils`, measured for Qwen3-VL-8B on the 2 s clip and worked out from its code for the others:
+
+| Clip | Capped (default) | `--no-frame-cap` | `qwen-vl-utils` |
+|---|---:|---:|---:|
+| 2 s | 1,440 | 1,760 | 1,440 |
+| 10 s | 7,200 | 8,800 | 7,200 |
+| 60 s | 11,400 | 11,400 | 43,200 |
+| 300 s, 640×360 | 9,600 | 9,600 | 66,000 |
+
+Qwen3-VL-8B and Qwen3.5-9B give the same counts. For 1280×720 frames the cap matters up to 32 sampled frames (16 s at 2 fps): each frame costs 360 tokens, where uncapped frames cost 440. Beyond that, both modes shrink frames to fit the processor's budget. Uncapped, tokens even dip with length: 14 s counts 12,012 and 16 s counts 11,520. Capped, they grow steadily and then level off.
+
+`qwen-vl-utils` has a much larger total budget by default: 90% of `MODEL_SEQ_LEN` (128,000), about 115,000 tokens per video. So long videos keep up to 720 tokens per two frames there, and count far more than with the processor's budget. This package keeps the processor's budget, as `apply_chat_template` and servers that run the Hugging Face processor do. Qwen3-Omni's processor caps frames by itself and does not take the option.
+
+```bash
+mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct examples/assets/video_sample.mp4 "Describe." --no-frame-cap
+```
+
+In Python, `Analyzer.from_pretrained("Qwen/Qwen3-VL-8B-Instruct", options={"cap_pixels_per_frame": False})`. The report then warns that short videos count more than the reference pipeline gives them. With a Transformers version whose processor has no cap, counts are uncapped and the report says so.
 
 ### Does the model still read the video?
 

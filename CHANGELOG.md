@@ -87,6 +87,17 @@ behaviour).
 
 ### Changed
 
+- Qwen3-VL, Qwen3.5, Qwen4 (and JoyAI-VL-Interaction) videos are counted
+  with the per-frame pixel cap of the reference pipeline (`qwen-vl-utils`):
+  Transformers' `cap_pixels_per_frame=True`, which its video processor
+  announces as the coming default. Clips shorter than about 16 s (at
+  1280×720) count 18% fewer tokens: 2 s is 1,440 instead of 1,760, the same
+  as `qwen-vl-utils`; longer clips are unchanged. `--no-frame-cap`
+  (`options={"cap_pixels_per_frame": False}`) keeps the uncapped count, with
+  a report warning. `qwen-vl-utils`' default total budget (about 115,000
+  tokens per video) is larger than the processor's (about 24,576), so long
+  videos still count fewer tokens here than there; this is documented, not
+  replicated.
 - The lock file (development environment) uses Transformers 5.26.0, the
   version a fresh install resolves; the dependency range is unchanged. The
   dev group adds `tiktoken` and `xgrammar` for Qwen4's processor tests. Every
