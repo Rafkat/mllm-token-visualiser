@@ -99,6 +99,52 @@ def test_spoken_replies_and_queries() -> None:
     assert requests[500].memory_tokens == 2000
 
 
+def test_query_in_carried_frames_is_counted_once() -> None:
+    options = dict(chunk=4, async_lead=2)
+    plain = simulate_live(PIECES, 8, **options)
+    asked = simulate_live(PIECES, 8, text={3: "abcd"}, **options)
+    assert asked[4].frames == 2  # turn 3 carried into the next chunk
+    assert asked[4].prompt_tokens - plain[4].prompt_tokens == PIECES.query_header + 1
+    # Once the original turn is gone the query goes into the prefix.
+    assert asked[7].prompt_tokens - plain[7].prompt_tokens == PIECES.query_header + 2
+
+
+def test_replaced_memory_of_equal_length_breaks_cache_reuse() -> None:
+    requests = simulate_live(
+        PIECES,
+        13,
+        chunk=4,
+        async_lead=2,
+        compress_every=1,
+        memory_window=1,
+        text={0: "abcd"},
+        block_size=1,
+    )
+    assert requests[8].memory_tokens == requests[7].memory_tokens == 2000
+    assert requests[8].chunk == requests[7].chunk
+    assert requests[8].event == "compress"
+    assert requests[8].cached_tokens == PIECES.system
+    # Without a query the compressed blocks are absent from the prompt.
+    hidden = simulate_live(PIECES, 9, chunk=4, async_lead=2, compress_every=1)
+    assert hidden[8].cached_tokens > PIECES.system
+
+
+def test_peak_cache_includes_replies_independently_of_longest_prompt() -> None:
+    requests = simulate_live(
+        PIECES,
+        3,
+        chunk=2,
+        async_lead=0,
+        compress_every=1,
+        speak=[(2, 3)],
+        reply_tokens=500,
+        kv_cache_bytes=lambda n: 10 * n,
+    )
+    summary = LiveTimeline("m", 300, 252, tuple(requests)).to_dict()["summary"]
+    assert summary["peak_at_second"] == 1
+    assert summary["peak_kv_cache_bytes"] == 10 * (600 + 3 + 500 + 1)
+
+
 def test_context_limit_is_flagged() -> None:
     requests = simulate_live(PIECES, 50, max_position_embeddings=5_000)
     over = next(r for r in requests if r.over_context)
@@ -108,6 +154,10 @@ def test_context_limit_is_flagged() -> None:
 def test_invalid_settings() -> None:
     with pytest.raises(ValueError, match="at least 1"):
         simulate_live(PIECES, 10, chunk=0)
+    with pytest.raises(ValueError, match="non-negative"):
+        simulate_live(PIECES, 1, reply_tokens=-1)
+    with pytest.raises(ValueError, match="range"):
+        simulate_live(PIECES, 1, speak=[(0, float("nan"))])
     with pytest.raises(ValueError, match="async_lead"):
         simulate_live(PIECES, 10, chunk=10, async_lead=11)
 

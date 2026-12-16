@@ -140,7 +140,7 @@ NumFramesOpt = Annotated[
     typer.Option(
         "--num-frames",
         min=1,
-        help="Video: sample exactly N frames instead of the model's default.",
+        help="Video: request N frames, subject to processor limits.",
     ),
 ]
 VideoFpsOpt = Annotated[
@@ -735,8 +735,10 @@ def live(
     media: Annotated[
         Path | None,
         typer.Option(
-            "--media", help="Video to stream (its length and frame size).",
-            exists=True, dir_okay=False,
+            "--media",
+            help="Video to stream (its length and frame size).",
+            exists=True,
+            dir_okay=False,
         ),
     ] = None,
     seconds: Annotated[
@@ -760,14 +762,16 @@ def live(
     compress_every: Annotated[
         int,
         typer.Option(
-            "--compress-every", min=1,
+            "--compress-every",
+            min=1,
             help="Summaries per long-term memory block (COMPRESS_EVERY_N_CHUNKS).",
         ),
     ] = 5,
     async_lead: Annotated[
         int,
         typer.Option(
-            "--async-lead", min=0,
+            "--async-lead",
+            min=0,
             help="Background summary lead in frames "
             "(ASYNC_SUMMARY_LEAD_FRAMES; 0: off).",
         ),
@@ -802,7 +806,8 @@ def live(
     output_format: Annotated[
         LiveFormat | None,
         typer.Option(
-            "--format", "-f",
+            "--format",
+            "-f",
             help="Output format. Defaults to the --output suffix, else table.",
         ),
     ] = None,
@@ -1208,12 +1213,15 @@ def memory(
         **({"options": options} if options else {}),
     )
     report = analyzer.analyze(messages, kv_cache_dtype=kv_dtype)
-    estimate = analyzer.estimate_gpu_memory(
-        report,
-        new_tokens=new_tokens,
-        weights_dtype=weights_dtype,
-        kv_cache_dtype=kv_dtype,
-    )
+    try:
+        estimate = analyzer.estimate_gpu_memory(
+            report,
+            new_tokens=new_tokens,
+            weights_dtype=weights_dtype,
+            kv_cache_dtype=kv_dtype,
+        )
+    except (OSError, ValueError) as error:
+        raise typer.BadParameter(str(error)) from None
     fmt = output_format or (
         MemoryFormat.json
         if output and output.suffix.lower() == ".json"

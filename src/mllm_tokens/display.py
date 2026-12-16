@@ -1134,8 +1134,9 @@ def render_live(timeline: Any) -> RenderableType:
         peak = max(requests, key=lambda r: r.prompt_tokens)
         lines.append(
             f"Longest request: {peak.prompt_tokens:,} tokens at {peak.index:,} s "
-            f"({peak.frames:,} frames, {peak.memory_tokens:,} memory tokens; KV "
-            f"cache {format_bytes(peak.kv_cache_bytes)})."
+            f"({peak.frames:,} frames, {peak.memory_tokens:,} memory tokens). "
+            f"Peak KV cache including replies: "
+            f"{format_bytes(timeline.peak_kv_cache_bytes)}."
         )
         rate = timeline.cache_hit_rate or 0
         lines.append(
@@ -1376,7 +1377,7 @@ def render_fit(report: Any) -> RenderableType:
         table,
         *notes,
         Text(
-            "Budget: the smallest of the model's context, --context, the "
+            "Budget: the smallest of the context (overridden by --context), the "
             "tokens whose KV cache fits in --memory, and the tokens whose "
             "weights, KV cache, and activations fit in --gpu-memory (named in "
             "brackets), minus "
@@ -1393,7 +1394,8 @@ def render_fit(report: Any) -> RenderableType:
             )
             + (
                 " --soundtrack: each video has a quiet tone as its audio track, "
-                "counted in Tokens (Tokens/frame counts video tokens only)."
+                "counted in Tokens on supported models (Tokens/frame counts "
+                "video tokens only)."
                 if video and (settings.get("options") or {}).get("soundtrack")
                 else ""
             ),

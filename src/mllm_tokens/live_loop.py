@@ -32,6 +32,7 @@ again.
 import csv
 import io
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -79,9 +80,9 @@ ASSUMPTIONS = (
     "(summary_tokens per chunk summary, memory_tokens per long-term block): "
     "their content depends on the summary model. Spoken replies are counted "
     "at reply_tokens; silent seconds reply </silence>.",
-    "A query (text) is sent once, in its second. Its Q&A history and the "
-    "background solver (</delegation>) are not modelled, nor the summary "
-    "model's own requests.",
+    "The latest query is repeated after its turn leaves the chunk. Q&A "
+    "history and the background solver (</delegation>) are omitted, as are "
+    "the summary model's own requests.",
     "Prefix caching: a request reuses the previous request's prompt and reply "
     "when the chunk and memory are unchanged, rounded down to whole "
     "block_size blocks; otherwise only the system prompt.",
@@ -150,6 +151,14 @@ class LiveTimeline:
         total = self.prompt_tokens
         return None if not total else 1 - self.new_tokens / total
 
+    @property
+    def peak_kv_cache_bytes(self) -> int | None:
+        """Largest prompt-plus-reply cache, including spoken replies."""
+        return max(
+            (r.kv_cache_bytes for r in self.requests if r.kv_cache_bytes is not None),
+            default=None,
+        )
+
     def first_over_context(self) -> LiveRequest | None:
         return next((r for r in self.requests if r.over_context), None)
 
@@ -167,7 +176,7 @@ class LiveTimeline:
                 "requests": len(self.requests),
                 "peak_tokens": self.peak_tokens,
                 "peak_at_second": peak.index if peak else None,
-                "peak_kv_cache_bytes": peak.kv_cache_bytes if peak else None,
+                "peak_kv_cache_bytes": self.peak_kv_cache_bytes,
                 "prompt_tokens": self.prompt_tokens,
                 "new_tokens": self.new_tokens,
                 "cache_hit_rate": self.cache_hit_rate,
@@ -315,24 +324,35 @@ def simulate_live(
 ) -> list[LiveRequest]:
     """The requests of a ``seconds``-long stream, following live_adapter.py's
     chunk, summary, and memory state (see the module docstring)."""
+    if seconds < 1:
+        raise ValueError("seconds must be positive")
+    if min(summary_tokens, memory_tokens, memory_window, reply_tokens) < 0:
+        raise ValueError("token counts and memory_window must be non-negative")
     if chunk < 1 or compress_every < 1 or block_size < 1:
         raise ValueError("chunk, compress_every, and block_size must be at least 1")
     if async_lead < 0 or async_lead > chunk:
         raise ValueError("async_lead must be between 0 and chunk")
+    if any(
+        not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end)
+        for start, end in speak
+    ):
+        raise ValueError("invalid speaking range")
     texts = dict(text or {})
     first_target = chunk - async_lead + 1 if async_lead else chunk
 
     turns: list[tuple[int, bool, str | None]] = []  # (second, speaking, query)
     summaries = 0  # mid-term summaries in the requests
-    blocks = 0  # long-term memory blocks (kept in the window)
+    blocks = 0  # total number of long-term blocks written
     pending: list[int] = []  # turn counts by which async summaries enter
     segment, target = 0, first_target
     query = None
-    query_in_chunk = False
+    query_at = None
     chunk_index = 0
     turn_count = 0
     previous: tuple[Any, int, int] | None = None  # (start key, prompt, reply)
     requests = []
+    # Each marker occurs in many successive prompts within a chunk.
+    markers = [pieces.marker(i) for i in range(max(seconds, 2))]
 
     def commit(upto: int) -> str | None:
         nonlocal summaries, blocks
@@ -342,25 +362,23 @@ def simulate_live(
             summaries += 1
             event = "summary"
             if summaries >= compress_every:
-                summaries, blocks = 0, min(memory_window, blocks + 1)
+                summaries, blocks = 0, blocks + 1
                 event = "compress"
         return event
 
     for second in range(seconds):
         asked = texts.get(second)
         if asked:
-            query, query_in_chunk = asked, True
+            query, query_at = asked, second
         event = commit(turn_count)
         if len(turns) >= chunk:
             if async_lead:
-                event = commit(turn_count) or event
                 turns = turns[len(turns) - segment :] if segment else []
             else:
                 pending.append(turn_count)
                 event = commit(turn_count) or event
                 turns = []
             chunk_index += 1
-            query_in_chunk = bool(asked)
             event = event or "chunk"
         speaking = any(start <= second < end for start, end in speak)
         turns.append((second, speaking, asked))
@@ -369,21 +387,21 @@ def simulate_live(
 
         memory = 0
         prefix = 0
-        if summaries or (query and blocks):
-            memory = summaries * summary_tokens
-            if query:
-                memory += blocks * memory_tokens
-            entries = summaries + (blocks if query else 0)
+        visible = min(memory_window, blocks) if query else 0
+        if summaries or visible:
+            memory = summaries * summary_tokens + visible * memory_tokens
+            entries = summaries + visible
             # "<0.0 seconds ~ 99.0 seconds>\n" per entry, "\n\n" between.
             range_marker = pieces.text("<0.0 seconds ~ 99.0 seconds>\n")
             prefix = memory + pieces.history_header + entries * (range_marker + 1)
-        if query and not query_in_chunk:
+        repeat_query = query_at is not None and query_at < turns[0][0]
+        if repeat_query:
             prefix += pieces.query_header + pieces.text(query) + 1
 
-        prompt = pieces.first + prefix + pieces.marker(turns[0][0]) - pieces.marker(0)
-        for position, (at, spoke, sent) in enumerate(turns):
+        prompt = pieces.first + prefix + markers[turns[0][0]] - markers[0]
+        for position, (at, _, sent) in enumerate(turns):
             if position:
-                prompt += pieces.turn + pieces.marker(at) - pieces.marker(1)
+                prompt += pieces.turn + markers[at] - markers[1]
                 if turns[position - 1][1]:  # the reply before it was spoken
                     prompt += pieces.response + reply_tokens - pieces.silence
             if sent:
@@ -391,7 +409,13 @@ def simulate_live(
         reply = (pieces.response + reply_tokens if speaking else pieces.silence) + 1
 
         # The first user message: which chunk start and which memory.
-        start_key = (chunk_index, turns[0][0], prefix)
+        # A rotating memory window may replace text without changing its size.
+        start_key = (
+            chunk_index,
+            summaries,
+            blocks if visible else 0,
+            query if repeat_query else None,
+        )
         if previous is None:
             cached = 0  # a new session: nothing cached yet
         elif previous[0] == start_key:
@@ -451,8 +475,6 @@ def live_timeline(
     on Qwen3-VL-8B) or its model ID. The stream is ``media`` (a video: its
     length and frame size) or ``seconds`` of frames of ``frame_size``.
     """
-    import math
-
     from mllm_tokens.adapters.qwen3vl import Qwen3VLAdapter
 
     if isinstance(model, str):
@@ -474,8 +496,10 @@ def live_timeline(
             raise ValueError(f"{media}: not a readable video file")
         frame_size = (properties["width"], properties["height"])
         seconds = properties.get("duration_seconds")
-    if not seconds or seconds <= 0:
+    if not seconds or not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("give seconds or a video with a known duration")
+    if min(*frame_size, max_pixels) < 1:
+        raise ValueError("frame dimensions and max_pixels must be positive")
     count = math.ceil(seconds)
 
     pieces = count_pieces(
