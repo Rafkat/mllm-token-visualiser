@@ -62,9 +62,9 @@ All values are architectural estimates. They exclude model weights, encoder acti
 
 The KV cache is one part of what a GPU needs. `mllm-tokens memory` estimates all three parts for one prompt, and `fit --gpu-memory` finds the largest input whose total fits a card:
 
-- **Weights**: the checkpoint's parameter counts per dtype, from the Hub's safetensors metadata (or the headers of a local folder's `.safetensors` files). No weights are downloaded. `--weights-dtype bfloat16` counts floating-point weights at that dtype, as when a checkpoint is loaded with `dtype=...`. The whole checkpoint is counted, including parts a run may not load, such as an omni model's speech decoder or multi-token-prediction layers.
+- **Weights**: the checkpoint's parameter counts per dtype, from the Hub's safetensors metadata (or the headers of every top-level `.safetensors` file in a local folder, which should contain just one checkpoint). No weights are downloaded. `--weights-dtype bfloat16` counts floating-point weights at that dtype, as when a checkpoint is loaded with `dtype=...`. The whole checkpoint is counted, including parts a run may not load, such as an omni model's speech decoder or multi-token-prediction layers.
 - **KV cache**: as above, for the prompt plus `--new-tokens`.
-- **Activations**: the transient peak of the prefill (vision encoder and decoder), estimated as prompt tokens × vectors per token × the text `hidden_size` × 2 bytes. The vectors per token were measured per family; families without a measurement use the largest measured value, 80.
+- **Activations**: the transient peak of the prefill (vision encoder and decoder), estimated as prompt tokens × vectors per token × the text `hidden_size` × 2 bytes. The vectors per token were measured per family; families without a measurement use 80, rounded up from the largest measured factor (77.6).
 
 ```bash
 mllm-tokens memory Qwen/Qwen3-VL-8B-Instruct examples/assets/video_sample.mp4 "Describe." --new-tokens 512 --gpu 24GiB
@@ -85,7 +85,7 @@ print(estimate.weights_bytes, estimate.kv_cache_bytes, estimate.activation_bytes
 print(estimate.total_bytes / 2**30, "GiB")
 ```
 
-The activation factors come from `scripts/frame_count_check.py`, which records `torch.cuda.max_memory_allocated` while each model answers video prompts. That was 70 runs on an RTX 4070, with bfloat16 weights, batch 1, SDPA attention, Transformers 5.26.0, and 0.6k to 13k prompt tokens. In every model the peak grew linearly with the prompt, and the weights from the parameter counts matched the peak at zero tokens to within 0.1 GiB:
+The activation factors come from `scripts/frame_count_check.py`, which records `torch.cuda.max_memory_allocated` while each model answers video prompts. Of 70 historical attempts, 66 recorded a peak on an RTX 4070 (bfloat16 weights, batch 1, 631–13,161 prompt tokens, Transformers 5.26.0 except WeMM-Video on 5.2.0). Three Gemma 4 generations ran out of memory and one input failed preprocessing. The table shows calibration results on the completed runs. It does not measure accuracy on independent data.
 
 | Model | Weights | Vectors per token | Estimate − measured peak |
 |---|---:|---:|---:|
@@ -101,6 +101,6 @@ Read the estimate with its limits:
 
 - The factors were measured on 2B-class models. A larger model in the same family has the same vision encoder and a wider decoder, so its factor per hidden-size vector is probably smaller, and the estimate errs high.
 - Text-only prompts skip the vision encoder; the estimate probably errs high for them too.
-- Qwen4, Gemma 4 12B, Qwen3-Omni, MiniCPM-o, and Nemotron have no measurement; their activations use the largest factor, 80.
-- The total is what PyTorch allocates at the peak. The CUDA context and memory the allocator keeps cached add to what `nvidia-smi` shows, typically a few hundred MiB.
+- Qwen4, Gemma 4 12B, Qwen3-Omni, MiniCPM-o, and Nemotron have no measurement; their activations use the fallback factor of 80.
+- The total estimates peak PyTorch allocation. The CUDA context and memory the allocator keeps cached add to what `nvidia-smi` shows, typically a few hundred MiB.
 - Other attention kernels, batch sizes, quantisation, and serving engines such as vLLM, which reserves a fixed share of the card, are not modelled.

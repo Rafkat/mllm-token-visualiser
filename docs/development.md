@@ -22,7 +22,8 @@ src/mllm_tokens/
 ├── conversations.py     conversation sets
 ├── prefix.py            prefix-cache reuse between prompts
 ├── turns.py             turn-by-turn growth
-├── streaming.py         MiniCPM-o full-duplex simulation
+├── streaming.py         MiniCPM-o and Sage-Interaction full-duplex simulation
+├── live_loop.py         JoyAI per-request simulation
 ├── sweep.py             token growth over size or duration
 ├── fit.py               what fits a context or memory budget
 ├── gpu_memory.py        weights + KV cache + activations estimate

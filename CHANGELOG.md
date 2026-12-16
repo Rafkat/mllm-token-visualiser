@@ -24,7 +24,7 @@ behaviour).
   measured per family with `scripts/frame_count_check.py` (Qwen3-VL,
   Qwen3.5, WeMM-Video, LFM3-Omni, Gemma 4; 2B-class models, RTX 4070):
   the estimate is within 0.16 GiB of every measured peak. Other families
-  use the largest measured factor.
+  use a fallback factor of 80, rounded up from 77.6.
 - `--min-pixels` / `--max-pixels` (`options={"max_pixels": N}`): the
   image pixel range of the Qwen family (Qwen3-VL, Qwen3.5, Qwen4,
   Qwen3-Omni), as the model cards' `min_pixels`/`max_pixels`. Passed as the
@@ -38,8 +38,8 @@ behaviour).
   model's processor, so prompts count as the base model's (same image,
   video, and audio counts on the sample files). `stream` accepts
   Sage-Interaction, whose duplex code is MiniCPM-o 4.5's (same timeline).
-  JoyAI's per-second request loop and DuplexOmni's serving stack are not
-  modelled.
+  The `live` command simulates JoyAI's per-second requests. DuplexOmni's
+  serving stack remains outside the simulation.
 - `scripts/frame_count_check.py`: checks with model weights whether a model
   still reads a video sampled with `num_frames` (synthetic digit videos,
   scored by in-order recall), and that each count equals the model's real

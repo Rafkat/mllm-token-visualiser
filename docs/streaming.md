@@ -2,7 +2,9 @@
 
 [Documentation index](README.md) · [Project README](../README.md)
 
-A second-by-second simulation of MiniCPM-o 4.5's full-duplex live mode (also Sage-Interaction's, which is built on it and keeps its duplex code: `mllm-tokens stream internlm/Sage-Interaction`).
+A second-by-second simulation of MiniCPM-o 4.5's full-duplex live mode (also Sage-Interaction's, which is built on it and keeps its duplex code: `mllm-tokens stream internlm/Sage-Interaction --seconds 60`).
+
+The `stream` command loads and executes the checkpoint’s processor code. Use it only with trusted repositories.
 
 `mllm-tokens stream` simulates the LLM KV cache of MiniCPM-o 4.5's full-duplex live mode (`model.as_duplex()`), second by second:
 
@@ -69,4 +71,6 @@ for request in timeline.requests[95:105]:
     print(request.index, request.prompt_tokens, request.new_tokens, request.event)
 ```
 
-The frames, the template, the time markers, and the reply markers are counted with the model's processor. The lengths of summaries (`--summary-tokens`, 3,000, the start script's target), memory blocks (`--memory-tokens`, 2,000), and spoken replies (`--reply-tokens`, 256, the reply cap) are inputs, as they depend on what the models write. Not modelled: the Q&A history, the background solver (`</delegation>`), several frames in one request, and the summary model's own requests. Other Qwen3-VL-family models are accepted, to see the same loop with another model's processor.
+The simulator keeps a query in its original turn, including any carry-over frames. Once that turn leaves the chunk, it adds the latest query to the prefix. Cache reuse rounds down to whole blocks (`--block-size`, default 16). Replacing a visible memory block can invalidate the prefix even when its length stays constant. `peak_tokens` measures the longest prompt. `peak_kv_cache_bytes` includes the reply and may peak on another request.
+
+The frames, the template, the time markers, and the reply markers are counted with the model's processor. The simulation estimates prompt lengths by adding separately tokenized pieces. Token boundaries may shift when joined, and summary ranges use a representative time marker. The lengths of summaries (`--summary-tokens`, 3,000, the start script's target), memory blocks (`--memory-tokens`, 2,000), and spoken replies (`--reply-tokens`, 256, the reply cap) are inputs, as they depend on what the models write. Not modelled: the Q&A history, the background solver (`</delegation>`), several frames in one request, and the summary model's own requests. Other Qwen3-VL-family models are accepted, to see the same loop with another model's processor.

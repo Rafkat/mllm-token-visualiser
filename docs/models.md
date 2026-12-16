@@ -57,11 +57,11 @@ Three real-time interaction models are fine-tunes that keep their base model's p
 
 - JoyAI-VL-Interaction (`jdopensource/JoyAI-VL-Interaction`, `qwen3_vl`): 192 image and 11,200 video tokens, as Qwen3-VL. Its live system ([GitHub](https://github.com/jd-opensource/JoyAI-VL-Interaction), `services/webinfer/live_adapter.py`) sends a new request about once a second with the frames of the current chunk (100 frames in its start script, at most 262,144 pixels each) and text summaries of earlier ones, and the model answers with a silence, response, or delegate signal. `mllm-tokens live` simulates that loop ([Streaming](streaming.md#joyai-vl-interactions-request-loop-live)); `analyze` counts any one request you write out.
 - DuplexOmni (`MuyeHuang/DuplexOmni`, `qwen3_omni_moe`): 192 image, 11,200 video, and 325 audio tokens, as Qwen3-Omni. Its duplex serving stack ([GitHub](https://github.com/MuyeHuang/DuplexOmni)) is not modelled.
-- Sage-Interaction (`internlm/Sage-Interaction`, MiniCPM-o 4.5 architecture, `--trust-remote-code`): 64 image, 1,664 video, and 250 audio tokens, as MiniCPM-o 4.5. Its duplex code is MiniCPM-o 4.5's (its `modeling_minicpmo.py` differs only in how audio embeddings are placed and the `use_tts_template` default; it adds a `<|delegate|>` token), so `mllm-tokens stream internlm/Sage-Interaction` gives the same timeline: 79 tokens per listening second and 98 per speaking second ([Streaming](streaming.md)).
+- Sage-Interaction (`internlm/Sage-Interaction`, MiniCPM-o 4.5 architecture, `--trust-remote-code`): 64 image, 1,664 video, and 250 audio tokens, as MiniCPM-o 4.5. Its duplex code is MiniCPM-o 4.5's (its `modeling_minicpmo.py` differs only in how audio embeddings are placed and the `use_tts_template` default; it adds a `<|delegate|>` token), so `mllm-tokens stream internlm/Sage-Interaction --seconds 60` gives the same timeline: 79 tokens per listening second and 98 per speaking second ([Streaming](streaming.md)).
 
 ## Video sampling (`--num-frames`, `--video-fps`)
 
-By default each model's video is sampled the way its processor (or its model card's pipeline) does it. `--num-frames N` samples exactly N frames and `--video-fps F` samples F frames per second instead; they are mutually exclusive and available on `analyze`, `compare`, `conversations`, `turns`, `sweep`, and `fit` (in Python: `Analyzer.from_pretrained(model, options={"num_frames": N})` or `{"video_fps": F}`). The report records the setting and warns that the model may not have been trained with it: the counts are exact for that input, but whether the model still understands it is not something the processor can tell.
+By default each model's video is sampled the way its processor (or its model card's pipeline) does it. `--num-frames N` requests N frames and `--video-fps F` samples F frames per second instead; they are mutually exclusive and available on `analyze`, `compare`, `conversations`, `turns`, `sweep`, `memory`, and `fit` (in Python: `Analyzer.from_pretrained(model, options={"num_frames": N})` or `{"video_fps": F}`). The report records the setting and warns that the model may not have been trained with it: the counts are exact for that input, but whether the model still understands it is not something the processor can tell.
 
 Each adapter passes the setting the way its processor takes it. Checked on the real processors with a 60 s, 4 fps video (240 source frames), transformers 5.26.0:
 
@@ -97,7 +97,7 @@ print(report.warnings)  # notes that the sampling is not the model's default
 
 ### Qwen frame cap (`--no-frame-cap`)
 
-Qwen3-VL's video processor (also used by Qwen3.5, Qwen4, and JoyAI-VL-Interaction) gives a video's whole pixel budget, `size.longest_edge` = 25,165,824 pixels (about 24,576 tokens), to however many frames are sampled. A short clip with few frames then keeps near-native resolution and costs almost as much as a long one. The reference pipeline from the model cards, `qwen-vl-utils`, caps each frame instead: at most 768 tokens per two frames, and the budget shared evenly between frames. Transformers can do the same (`cap_pixels_per_frame=True`). Without it, it warns that the capped behaviour will become the default. The adapters turn the cap on.
+Qwen3-VL's video processor (also used by Qwen3.5, Qwen4, and JoyAI-VL-Interaction) gives a video's whole pixel budget, `size.longest_edge` = 25,165,824 pixels (about 12,288 merged video positions after temporal pairing), to however many frames are sampled. Without a per-frame cap, short clips can retain near-native resolution. The reference pipeline from the model cards, `qwen-vl-utils`, caps each frame instead: at most 768 tokens per two frames, and the budget shared evenly between frames. Transformers can do the same (`cap_pixels_per_frame=True`). Without it, it warns that the capped behaviour will become the default. The adapters turn the cap on.
 
 Checked on the real processors (transformers 5.26.0, 1280×720 at 4 fps unless noted, video tokens). The reference column is from `qwen-vl-utils`, measured for Qwen3-VL-8B on the 2 s clip and worked out from its code for the others:
 
@@ -108,9 +108,9 @@ Checked on the real processors (transformers 5.26.0, 1280×720 at 4 fps unless n
 | 60 s | 11,400 | 11,400 | 43,200 |
 | 300 s, 640×360 | 9,600 | 9,600 | 66,000 |
 
-Qwen3-VL-8B and Qwen3.5-9B give the same counts. For 1280×720 frames the cap matters up to 32 sampled frames (16 s at 2 fps): each frame costs 360 tokens, where uncapped frames cost 440. Beyond that, both modes shrink frames to fit the processor's budget. Uncapped, tokens even dip with length: 14 s counts 12,012 and 16 s counts 11,520. Capped, they grow steadily and then level off.
+Qwen3-VL-8B and Qwen3.5-9B give the same video counts on these clips. At 1280×720 and 2 fps, a short clip uses 360 tokens per frame with the cap and 440 without it. The whole-video budget reduces uncapped resolution as duration grows. By 16 s the counts converge. Rounding to patch boundaries can make counts decrease even as the processor takes more frames.
 
-`qwen-vl-utils` has a much larger total budget by default: 90% of `MODEL_SEQ_LEN` (128,000), about 115,000 tokens per video. So long videos keep up to 720 tokens per two frames there, and count far more than with the processor's budget. This package keeps the processor's budget, as `apply_chat_template` and servers that run the Hugging Face processor do. Qwen3-Omni's processor caps frames by itself and does not take the option.
+`qwen-vl-utils` has a much larger total budget by default: 90% of `MODEL_SEQ_LEN` (128,000), about 115,000 tokens per video. At 1280×720 this can retain 720 tokens per frame pair well beyond 16 seconds. This package keeps the processor's budget, as `apply_chat_template` and servers that run the Hugging Face processor do. The Qwen3-Omni adapter uses its own video processor defaults and ignores the frame-cap option.
 
 ```bash
 mllm-tokens analyze Qwen/Qwen3-VL-8B-Instruct examples/assets/video_sample.mp4 "Describe." --no-frame-cap
@@ -120,7 +120,7 @@ In Python, `Analyzer.from_pretrained("Qwen/Qwen3-VL-8B-Instruct", options={"cap_
 
 ### Does the model still read the video?
 
-The counts are exact for any setting, but a model may not cope with a frame count it was not trained on. `scripts/frame_count_check.py` measures this with weights: it writes videos that show one large digit per second, asks the model to list the digits, and scores the answer by recall, the share of the digits it gives in order (the longest common subsequence over the number of digits). Run on an RTX 4070 (12 GB) with the 2B-class checkpoints, bfloat16 and greedy decoding, one video per cell, on 2026-12-10:
+An exact count for a processor input does not establish that the model can cope with a frame count it was not trained on. `scripts/frame_count_check.py` measures this with weights: it writes videos that show one large digit per second, asks the model to list the digits, and scores the answer by recall, the share of the digits it gives in order (the longest common subsequence over the number of digits). Run on an RTX 4070 (12 GB) with the 2B-class checkpoints, bfloat16 and greedy decoding, one video per cell, on 2026-12-10:
 
 16 s video (16 digits):
 
@@ -134,8 +134,8 @@ The counts are exact for any setting, but a model may not cope with a frame coun
 
 ¹ The answer repeated until the token limit; it holds all 16 digits in order. ² Run with transformers 5.2.0, which its remote modelling code was written for (5.26 changed a cache method it calls). ³ Gemma's processor refuses more frames than the 16 s, 8 fps file has (128).
 
-- Every count matched the length of the input the model actually received (70 of 70 runs).
-- More frames than the default helped the Qwen family, LFM3-Omni, and WeMM-Video read a short clip (up to every digit at 64 to 256 frames). Gemma 4, whose processor always takes 32 frames, did worse at 64 (0.63): sampling it differently is counted exactly but is outside what it was trained on.
+- Of 70 attempts, 69 produced both a token count and a processor input length. All 69 matched. Three of these ran out of GPU memory during generation. The rejected Gemma 4 request for 256 frames from a 128-frame file produced neither count.
+- More frames than the default helped the Qwen family, LFM3-Omni, and WeMM-Video read a short clip (up to every digit at 64 to 256 frames). Gemma 4, whose processor defaults to 32 frames, did worse at 64 (0.63): sampling it differently is counted exactly but is outside what it was trained on.
 - A 64 s video with 64 digits was too hard for these 2B models at any frame count (recall 0.06 to 0.91, mostly below 0.5, and the Qwen models often looped), so it does not separate frame counts. The script's JSON lines keep each answer, the frames, the tokens, and the peak GPU memory.
 
 These are single runs of small models on a synthetic task: they show that a non-default count can help or hurt, not by how much for a real video.
@@ -184,6 +184,8 @@ Checked on the real processors with the 25 s sample video plus an audio track (t
 | LFM3-Omni | 11,200 | 314 | After each frame group (`use_audio_in_video`). Every video in the prompt needs a track. |
 | WeMM-Video | 11,200 | 300 | Each second's audio inside that second's frame group (`use_audio_in_video` per video). The Whisper encoder pads each clip to 30 s windows, so a 6 s soundtrack also costs 300 tokens. |
 | MiniCPM-o 4.5 | 1,664 | 251 | The model card's omni chat: the audio is cut at the frame times and each frame is followed by its piece; items are joined without separators (`omni_mode=True`) and image ids keep the processor default. |
+
+For a video with a soundtrack, the video entry owns shared template overhead. Its audio entry counts audio placeholders separately.
 
 Qwen3-Omni's processor decodes a soundtrack with torchcodec 0.17 or later; the adapter decodes it with PyAV and hands the samples to the processor instead, which gives the same count without torchcodec. `fit video` and `sweep video` with `--soundtrack` give their synthetic videos a quiet tone as audio track.
 
