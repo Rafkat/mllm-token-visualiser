@@ -124,7 +124,12 @@ class FitResult:
         if at_max is None or self.modality == "image":
             return None
         if self.modality == "video" and at_max.frames:
-            same = [p.amount for p in self.probes if p.frames == at_max.frames]
+            # With a soundtrack, audio can grow after frame sampling stops.
+            same = [
+                p.amount
+                for p in self.probes
+                if p.frames == at_max.frames and p.total_tokens == at_max.total_tokens
+            ]
         else:
             same = [
                 p.amount for p in self.probes if p.media_tokens == at_max.media_tokens
@@ -177,7 +182,10 @@ def parse_bytes(value: str) -> int:
     match = re.fullmatch(rf"\s*{number}\s*([a-z]*)\s*", value.lower())
     if not match or match.group(2) not in _SIZE_UNITS:
         raise ValueError(f"invalid size {value!r}; use e.g. 8GiB or 512MB")
-    amount = int(float(match.group(1)) * _SIZE_UNITS[match.group(2)])
+    try:
+        amount = int(float(match.group(1)) * _SIZE_UNITS[match.group(2)])
+    except OverflowError:
+        raise ValueError(f"invalid size {value!r}; too large") from None
     if amount <= 0:
         raise ValueError(f"invalid size {value!r}; it must be positive")
     return amount
@@ -213,7 +221,7 @@ def fit(
         raise ValueError("give at least one model")
     if reserve < 0:
         raise ValueError("reserve must not be negative")
-    limit = max_amount or DEFAULT_MAX[modality]
+    limit = DEFAULT_MAX[modality] if max_amount is None else max_amount
     if limit < 1:
         raise ValueError("max_amount must be at least 1")
     if load_analyzer is None:
@@ -348,13 +356,18 @@ def _fit_one(
                 )
             if gpu_memory_bytes is not None:
                 gpu = _gpu_budget(
-                    analyzer, model_id, gpu_memory_bytes, weights_dtype, kv_cache_dtype
+                    analyzer,
+                    model_id,
+                    gpu_memory_bytes,
+                    weights_dtype,
+                    kv_cache_dtype,
+                    reserve,
                 )
                 budget["gpu"] = gpu.pop("tokens")
-                state |= gpu
+                state.update(gpu)
             if not budget:
                 raise ValueError("unknown context length: give a context or memory")
-            state["budget"] = min(budget.values()) - reserve
+            state["budget"] = max(0, min(budget.values()) - reserve)
         total = report.total_tokens
         result = FitProbe(
             amount,
@@ -371,7 +384,7 @@ def _fit_one(
 
     # Inputs that are too short for the processor: start from the first
     # amount (1, 2, 4, ...) it can analyse.
-    start, shorter_error = 1, None
+    start, failed, shorter_error = 1, 0, None
     while True:
         try:
             probe(start)
@@ -380,7 +393,15 @@ def _fit_one(
             if start >= limit:
                 raise
             shorter_error = str(error)
-            start = min(limit, start * 2)
+            failed, start = start, min(limit, start * 2)
+    # A non-power-of-two minimum may be the only duration that fits.
+    while start - failed > 1:
+        middle = (start + failed) // 2
+        try:
+            probe(middle)
+            start = middle
+        except _AnalysisError as error:
+            failed, shorter_error = middle, str(error)
     best = _search(
         probe,
         limit,
@@ -487,6 +508,7 @@ def _gpu_budget(
     gpu_memory_bytes: int,
     weights_dtype: str | None,
     dtype: str,
+    reserve: int,
 ) -> dict[str, Any]:
     """The most tokens whose KV cache and activations fit in the GPU memory
     left after the weights, with the parts of the estimate."""
@@ -498,8 +520,9 @@ def _gpu_budget(
     if not callable(size) or not size(1, dtype):
         raise ValueError("no KV-cache layout for a GPU memory budget")
     left = gpu_memory_bytes - weights
-    tokens = (
-        _most_tokens(lambda t: size(t, dtype) + per_token * t, left) if left > 0 else 0
+    # The answer occupies cache positions but is outside the prefill.
+    tokens = _most_tokens(
+        lambda t: size(t, dtype) + per_token * max(0, t - reserve), left
     )
     return {
         "tokens": tokens,

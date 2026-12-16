@@ -570,6 +570,49 @@ def test_soundtrack_option(model_id, remote_code, tmp_path) -> None:
     assert report.total_tokens > without.total_tokens + soundtrack.tokens - 1
 
 
+@pytest.mark.parametrize(
+    ("cap", "seconds", "per_frame", "total", "next_total"),
+    [(True, 9, 360, 6563, 7291), (False, 8, 440, 7115, 8003)],
+)
+def test_qwen_fit_video_budget(cap, seconds, per_frame, total, next_total):
+    from mllm_tokens.fit import fit
+
+    (result,) = fit(
+        ["Qwen/Qwen3-VL-8B-Instruct"],
+        "video",
+        memory_bytes=2**30,
+        options=None if cap else {"cap_pixels_per_frame": False},
+        max_amount=10,
+    ).results
+    assert result.error is None
+    assert result.budget_tokens == 2**30 // 147456
+    assert result.max_amount == seconds
+    assert result.at_max.frames == 2 * seconds
+    assert result.at_max.tokens_per_frame == per_frame
+    assert result.at_max.total_tokens == total
+    assert result.at_max.kv_cache_bytes == total * 147456
+    assert result.over.amount == seconds + 1
+    assert result.over.total_tokens == next_total
+
+
+def test_mixed_soundtracks_and_standalone_audio(tmp_path) -> None:
+    from mllm_tokens.sweep import make_video
+
+    silent, sound = tmp_path / "silent.mp4", tmp_path / "sound.mp4"
+    make_video(silent, 3, 320, 240, 8)
+    make_video(sound, 6, 320, 240, 8, soundtrack=True)
+    analyzer = Analyzer.from_pretrained(
+        "Qwen/Qwen3-Omni-30B-A3B-Instruct", options={"soundtrack": True}
+    )
+    report = analyzer.analyze(
+        [Message.user(Video(silent), Video(sound), AUDIO, Video(sound), Text("Hi"))]
+    )
+    audio = [d for d in report.media if d.modality == "audio"]
+    assert [(d.content_index, d.tokens) for d in audio] == [(1, 79), (2, 325), (3, 79)]
+    assert sum(d.tokens for d in audio) == report.audio_tokens
+    assert len(report.warnings) == 1 and "silent.mp4" in report.warnings[0]
+
+
 def test_joyai_live_loop_counts_with_its_processor() -> None:
     from mllm_tokens.live_loop import live_timeline
 

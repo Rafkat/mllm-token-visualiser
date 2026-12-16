@@ -16,10 +16,10 @@ An estimate in three parts:
   ``ACTIVATION_VECTORS_PER_TOKEN``, measured with
   ``torch.cuda.max_memory_allocated`` while generating from video prompts
   (``scripts/frame_count_check.py``: bfloat16, batch 1, SDPA attention,
-  Transformers 5.26, 0.6k to 13k prompt tokens). Families without a
-  measurement use the largest measured value.
+  Transformers 5.26 except WeMM on 5.2, 0.6k to 13k prompt tokens).
+  Unmeasured families use 80, rounded up from the largest measured value.
 
-The total is what PyTorch allocates at the peak. The CUDA context and
+The total estimates peak PyTorch allocation. The CUDA context and
 memory the allocator keeps cached but unused add to what ``nvidia-smi``
 shows, typically a few hundred MiB.
 """
@@ -49,9 +49,9 @@ SAFETENSORS_DTYPE_BYTES = {
     "U8": 1,
     "BOOL": 1,
 }
-FLOAT_DTYPES = {"F64", "F32", "F16", "BF16", "F8_E4M3", "F8_E5M2"}
+FLOAT_DTYPES = {"F64", "F32", "F16", "BF16", "F8_E4M3", "F8_E5M2", "F8_E8M0"}
 
-# Used for adapters without a measurement: the largest measured value.
+# Rounded up from the largest measured value (77.6).
 DEFAULT_ACTIVATION_VECTORS = 80.0
 ACTIVATION_BYTES = 2  # bfloat16 activations
 
@@ -88,6 +88,8 @@ def parameter_counts(model_id: str, *, revision: str | None = None) -> dict[str,
         for file in files:
             for dtype, count in _header_counts(file).items():
                 counts[dtype] = counts.get(dtype, 0) + count
+        if not counts:
+            raise ValueError(f"no tensors in {model_id}")
         return counts
 
     from huggingface_hub import HfApi
@@ -98,14 +100,12 @@ def parameter_counts(model_id: str, *, revision: str | None = None) -> dict[str,
     if not parameters:
         raise ValueError(
             f"{model_id} has no safetensors metadata on the Hub; give "
-            "weights_bytes instead"
+            "an explicit byte count via estimate_gpu_memory(..., weights=N)"
         )
     return dict(parameters)
 
 
-def weights_bytes(
-    counts: dict[str, int], *, weights_dtype: str | None = None
-) -> int:
+def weights_bytes(counts: dict[str, int], *, weights_dtype: str | None = None) -> int:
     """Bytes of the parameters in ``counts``; with ``weights_dtype``
     (``"bfloat16"``, ``"float32"``, ...) floating-point ones at that dtype."""
     cast = None
@@ -117,6 +117,8 @@ def weights_bytes(
         cast = DTYPE_BYTES[weights_dtype]
     total = 0
     for dtype, count in counts.items():
+        if type(count) is not int or count < 0:
+            raise ValueError(f"invalid parameter count for {dtype}: {count!r}")
         if dtype not in SAFETENSORS_DTYPE_BYTES:
             raise ValueError(f"unknown safetensors dtype {dtype!r}")
         size = SAFETENSORS_DTYPE_BYTES[dtype]
@@ -159,10 +161,12 @@ def estimate_gpu_memory(
     or a ``TokenReport``) and generate ``new_tokens``. ``weights`` (bytes)
     skips the checkpoint lookup."""
     prompt = getattr(prompt_tokens, "total_tokens", prompt_tokens)
-    if not isinstance(prompt, int) or prompt < 0:
+    if type(prompt) is not int or prompt < 0:
         raise ValueError("prompt_tokens must be a token count or a TokenReport")
-    if new_tokens < 0:
-        raise ValueError("new_tokens must not be negative")
+    if type(new_tokens) is not int or new_tokens < 0:
+        raise ValueError("new_tokens must be a non-negative integer")
+    if weights is not None and (type(weights) is not int or weights < 0):
+        raise ValueError("weights must be a non-negative integer number of bytes")
     adapter = getattr(analyzer, "_adapter", analyzer)
     model_id = adapter.model_id
     if weights is None:
@@ -187,14 +191,29 @@ def estimate_gpu_memory(
 def _header_counts(file: Path) -> dict[str, int]:
     """Parameters per dtype from a safetensors file's JSON header."""
     with file.open("rb") as handle:
-        (length,) = struct.unpack("<Q", handle.read(8))
+        prefix = handle.read(8)
+        if len(prefix) != 8:
+            raise ValueError(f"{file}: missing safetensors header length")
+        (length,) = struct.unpack("<Q", prefix)
+        # Bound the read before allocation, even for a corrupt shard.
+        if not 0 < length <= min(100_000_000, file.stat().st_size - 8):
+            raise ValueError(f"{file}: invalid safetensors header length {length}")
         header = json.loads(handle.read(length))
+    if not isinstance(header, dict):
+        raise ValueError(f"{file}: expected a safetensors header object")
     counts: dict[str, int] = {}
     for name, tensor in header.items():
         if name == "__metadata__":
             continue
+        if not isinstance(tensor, dict) or not isinstance(tensor.get("dtype"), str):
+            raise ValueError(f"{file}: invalid dtype for tensor {name}")
+        shape = tensor.get("shape")
+        if not isinstance(shape, list) or any(
+            type(d) is not int or d < 0 for d in shape
+        ):
+            raise ValueError(f"{file}: invalid shape for tensor {name}")
         values = 1
-        for dim in tensor["shape"]:
+        for dim in shape:
             values *= dim
         counts[tensor["dtype"]] = counts.get(tensor["dtype"], 0) + values
     return counts

@@ -60,6 +60,29 @@ def test_parameter_counts_from_local_headers(tmp_path) -> None:
         parameter_counts(str(empty))
 
 
+def test_invalid_local_headers(tmp_path) -> None:
+    file = tmp_path / "model.safetensors"
+    for data in (b"", struct.pack("<Q", 2**64 - 1), struct.pack("<Q", 10) + b"{}"):
+        file.write_bytes(data)
+        with pytest.raises(ValueError, match="header length"):
+            parameter_counts(str(tmp_path))
+    write_safetensors(file, {"w": ("BF16", [-2, -2])})
+    with pytest.raises(ValueError, match="shape"):
+        parameter_counts(str(tmp_path))
+
+
+def test_invalid_memory_inputs() -> None:
+    analyzer = Analyzer(Qwen3VLAdapter("m", None, QWEN3_VL_2B))
+    for value in (True, -1, 0.5):
+        with pytest.raises(ValueError, match="prompt_tokens"):
+            estimate_gpu_memory(analyzer, value, weights=0)
+        with pytest.raises(ValueError, match="new_tokens"):
+            estimate_gpu_memory(analyzer, 1, new_tokens=value, weights=0)
+        with pytest.raises(ValueError, match="weights"):
+            estimate_gpu_memory(analyzer, 1, weights=value)
+    assert weights_bytes({"F8_E8M0": 4}, weights_dtype="float16") == 8
+
+
 def test_parameter_counts_from_hub_metadata(monkeypatch) -> None:
     import huggingface_hub
 
@@ -207,6 +230,23 @@ def test_fit_budget_from_gpu_memory(monkeypatch, tmp_path) -> None:
     assert result.budget["gpu"] == 0 and result.max_amount == 0
 
 
+@pytest.mark.parametrize(("delta", "images"), [(0, 2), (-1, 1)])
+def test_gpu_reserve_uses_cache_only(monkeypatch, delta, images) -> None:
+    monkeypatch.setattr(fit_module, "model_weights_bytes", lambda model, dtype: 4000)
+    # Two images + text = 220 prefill tokens, then 100 answer positions.
+    limit = 4000 + 220 * 16 + 320 * 10
+    (result,) = fit(
+        ["toy"],
+        "image",
+        size=(32, 32),
+        gpu_memory_bytes=limit + delta,
+        reserve=100,
+        load_analyzer=lambda model_id, **_: GpuAnalyzer(model_id),
+    ).results
+    assert result.budget_tokens == 220 + delta
+    assert result.max_amount == images
+
+
 def test_memory_command(monkeypatch) -> None:
     adapter = Qwen3VLAdapter("org/m", None, SimpleNamespace(text_config=QWEN3_VL_2B))
 
@@ -234,3 +274,10 @@ def test_memory_command(monkeypatch) -> None:
     assert result.exit_code == 1
     data = json.loads(result.output)
     assert data["weights_bytes"] == 2 * GiB and data["gpu_bytes"] == GiB
+
+    def missing_metadata(model_id):
+        raise ValueError(f"{model_id} has no safetensors metadata")
+
+    monkeypatch.setattr("mllm_tokens.gpu_memory.parameter_counts", missing_metadata)
+    result = runner.invoke(app, ["memory", "org/m", "hi"])
+    assert result.exit_code == 2 and "no safetensors metadata" in result.output

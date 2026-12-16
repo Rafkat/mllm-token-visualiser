@@ -8,11 +8,12 @@ For each model it makes synthetic videos that show a sequence of large digits,
 one per second, then asks the model to list them. Each video is answered with
 the model's default sampling and with ``num_frames`` of 8 to 256. A row records
 the frames and tokens the package counts, whether the model's real input has
-the same length, the answer, and two scores against the full digit sequence:
+the same length (``count_matches``), the answer, and two scores against the
+full digit sequence:
 accuracy, 1 - edit distance / length (at least 0), and recall, the share of
 digits found in order (longest common subsequence / length), which ignores
-extra digits such as a repetition loop. A frame count below the number of
-digits cannot see them all, so both are capped near frames / digits.
+extra digits such as a repetition loop. A model may guess unseen digits,
+so recall can exceed the fraction of digits visible in the sampled frames.
 
 Results are appended to OUTDIR/results.jsonl, the videos are kept in OUTDIR.
 Greedy decoding, bfloat16, batch of one.
@@ -110,7 +111,7 @@ def common_subsequence(a: list[int], b: list[int]) -> int:
 
 
 def parse(answer: str) -> list[int]:
-    return [int(c) for c in answer if c.isdigit()]
+    return [int(c) for c in answer if c.isdecimal()]
 
 
 def run_model(model_id: str, videos: list[tuple[Path, list[int]]], out: Path) -> None:
@@ -157,6 +158,7 @@ def run_model(model_id: str, videos: list[tuple[Path, list[int]]], out: Path) ->
                     frames=frames,
                     counted_tokens=report.total_tokens,
                     input_tokens=int(inputs["input_ids"].shape[1]),
+                    count_matches=report.total_tokens == inputs["input_ids"].shape[1],
                     video_tokens=report.video_tokens,
                 )
                 torch.cuda.reset_peak_memory_stats()
@@ -189,6 +191,8 @@ def run_model(model_id: str, videos: list[tuple[Path, list[int]]], out: Path) ->
             except Exception as error:  # noqa: BLE001 - recorded per row
                 row["error"] = f"{type(error).__name__}: {str(error)[:300]}"
             finally:
+                # Release this row's tensors before loading the next input.
+                inputs = output = None
                 torch.cuda.empty_cache()
             print(json.dumps(row), flush=True)
             with (out / "results.jsonl").open("a") as file:

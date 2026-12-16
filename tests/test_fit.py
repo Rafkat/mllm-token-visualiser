@@ -157,11 +157,24 @@ def test_inputs_too_short_to_analyse_are_skipped(tmp_path) -> None:
     assert "too few frames" in never.error
 
 
+def test_only_first_valid_duration_fits(tmp_path) -> None:
+    class NeedsThreeSeconds(FakeAnalyzer):
+        def analyze(self, messages, **options):
+            if self.frames(messages[0].content)[0] < 6:
+                raise ValueError("too few frames")
+            return super().analyze(messages, **options)
+
+    result = run("video", tmp_path, load=NeedsThreeSeconds.load(), context=110)
+    assert (result.min_amount, result.max_amount, result.over.amount) == (3, 3, 4)
+    with pytest.raises(ValueError, match="max_amount"):
+        run("image", tmp_path, max_amount=0)
+
+
 def test_parse_bytes() -> None:
     assert parse_bytes("8GiB") == 8 * 2**30
     assert parse_bytes("1.5 GB") == 1_500_000_000
     assert parse_bytes("2048") == 2048
-    for bad in ("8 GiBs", "abc", "0"):
+    for bad in ("8 GiBs", "abc", "0", "1e999GiB"):
         with pytest.raises(ValueError, match="size"):
             parse_bytes(bad)
 
@@ -230,6 +243,26 @@ def test_frames_and_capped_inputs(tmp_path) -> None:
     assert growing.capped_from is None and growing.at_max.frames == 64
     assert audio.at_max.frames is None
     assert capped.shrinking_frames is None and growing.shrinking_frames is None
+
+
+def test_fixed_frames_with_growing_soundtrack_are_not_a_prompt_cap(tmp_path) -> None:
+    class FixedFrames(FakeAnalyzer):
+        def frames(self, media):
+            return [4]
+
+        def analyze(self, messages, **options):
+            report = super().analyze(messages, **options)
+            # Fixed 20 video positions and 30 new audio positions per second.
+            report.tokens_by_kind = lambda: {
+                "video": 20,
+                "audio": report.total_tokens - 40,
+                "image": 0,
+            }
+            return report
+
+    result = run("video", tmp_path, load=FixedFrames.load(), max_amount=8)
+    assert result.at_max.frames == 4 and result.at_max.total_tokens == 260
+    assert result.capped_from is None
 
 
 def test_frames_that_shrink(tmp_path) -> None:
