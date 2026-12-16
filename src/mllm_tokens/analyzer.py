@@ -169,7 +169,11 @@ def _with_options(report: TokenReport, adapter: Any) -> TokenReport:
             "sampling: the counts are exact for this input, but the model may "
             "not have been trained on it.",
         )
-    pixels = {k: v for k, v in options.items() if k in ("min_pixels", "max_pixels")}
+    pixels = {
+        k: v
+        for k, v in options.items()
+        if k in ("min_pixels", "max_pixels") and v is not None
+    }
     if pixels and report.image_tokens:
         setting = ", ".join(f"{k}={v:,}" for k, v in pixels.items())
         warnings += (

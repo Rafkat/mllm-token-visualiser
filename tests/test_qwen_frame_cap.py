@@ -8,6 +8,7 @@ from mllm_tokens import analyzer
 from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter, Qwen4Adapter
 from mllm_tokens.adapters.qwen3omni import Qwen3OmniAdapter
 from mllm_tokens.adapters.qwen3vl import FRAME_CAP_OPTION, Qwen3VLAdapter
+from mllm_tokens.adapters.wemm import WeMMVideoAdapter
 from mllm_tokens.analyzer import Analyzer
 from mllm_tokens.cli import _options, app
 
@@ -59,9 +60,13 @@ def test_option_must_be_a_bool_and_only_qwen3_vl_family_takes_it() -> None:
         adapter(WITH_CAP, cap_pixels_per_frame="yes")
     for cls in (Qwen3VLAdapter, Qwen3_5Adapter, Qwen4Adapter):
         assert FRAME_CAP_OPTION in cls.OPTIONS
-    # Qwen3-Omni's processor caps frames by itself.
+    # Qwen3-Omni uses its own video processor defaults.
     omni = Qwen3OmniAdapter("m", None, None, {FRAME_CAP_OPTION: False})
     assert omni.ignored_options == (FRAME_CAP_OPTION,)
+    wemm = WeMMVideoAdapter("m", WITH_CAP, None, {FRAME_CAP_OPTION: False})
+    assert wemm.ignored_options == (FRAME_CAP_OPTION,)
+    assert wemm._video_template_kwargs(VIDEO_CHAT) == {}
+    assert not any(FRAME_CAP_OPTION in note for note in wemm.ASSUMPTIONS)
 
 
 def test_cli_flag_turns_the_cap_off(monkeypatch) -> None:

@@ -1,6 +1,6 @@
 from typing import Any
 
-from mllm_tokens.adapters.base import _has_video
+from mllm_tokens.adapters.base import IMAGE_PIXEL_OPTIONS, _has_video
 from mllm_tokens.adapters.qwen_adapter import QwenAdapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenReport
@@ -12,16 +12,18 @@ FRAME_CAP_OPTION = "cap_pixels_per_frame"
 
 
 class Qwen3VLAdapter(QwenAdapter):
-    OPTIONS = QwenAdapter.OPTIONS + (FRAME_CAP_OPTION,)
+    OPTIONS = (*QwenAdapter.OPTIONS, *IMAGE_PIXEL_OPTIONS, FRAME_CAP_OPTION)
     # Measured on Qwen3-VL-2B-Instruct (scripts/frame_count_check.py).
     ACTIVATION_VECTORS_PER_TOKEN = 28.0
     ASSUMPTIONS = QwenAdapter.ASSUMPTIONS + (
-        "Video frames are capped as in the reference pipeline (qwen-vl-utils): "
+        "By default, processors supporting cap_pixels_per_frame use the "
+        "reference cap (qwen-vl-utils) unless disabled: "
         "at most max_video_tokens (768) tokens per two frames and the "
         "processor's pixel budget (size.longest_edge) shared evenly between "
         "frames (cap_pixels_per_frame=True). The budget is the processor's, "
-        "about 24,576 tokens per video; qwen-vl-utils' default is about "
-        "115,000, so it counts more for long videos.",
+        "about 12,288 merged positions after temporal pairing. The default "
+        "budget of qwen-vl-utils is about 115,000, so it can count more "
+        "for long videos.",
     )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -44,7 +46,11 @@ class Qwen3VLAdapter(QwenAdapter):
         # The video processor's default fps=2 excludes num_frames: clear it.
         if "num_frames" in kwargs:
             kwargs = {**kwargs, "fps": None}
-        if _has_video(messages) and self._processor_has_frame_cap():
+        if (
+            FRAME_CAP_OPTION in self.OPTIONS
+            and _has_video(messages)
+            and self._processor_has_frame_cap()
+        ):
             kwargs = {**kwargs, FRAME_CAP_OPTION: self._frame_cap()}
         return kwargs
 

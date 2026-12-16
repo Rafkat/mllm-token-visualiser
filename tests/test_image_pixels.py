@@ -8,10 +8,12 @@ from typer.testing import CliRunner
 from mllm_tokens import Image, Message, Text, analyzer
 from mllm_tokens.adapters.base import IMAGE_PIXEL_OPTIONS
 from mllm_tokens.adapters.gemma4 import Gemma4Adapter
+from mllm_tokens.adapters.lfm3_omni import Lfm3OmniAdapter
 from mllm_tokens.adapters.minicpmo45 import MiniCPMo45Adapter
 from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter
 from mllm_tokens.adapters.qwen3omni import Qwen3OmniAdapter
 from mllm_tokens.adapters.qwen3vl import Qwen3VLAdapter
+from mllm_tokens.adapters.wemm import WeMMVideoAdapter
 from mllm_tokens.analyzer import Analyzer, _with_options
 from mllm_tokens.cli import _options, app
 
@@ -27,16 +29,12 @@ def qwen(cls=Qwen3VLAdapter, size=DEFAULT_SIZE, **options):
 
 def test_qwen_adapters_pass_the_bounds_as_image_size() -> None:
     assert qwen(max_pixels=1_000_000)._image_processor_kwargs(IMAGE_CHAT) == {
-        "images_kwargs": {
-            "size": {"shortest_edge": 65_536, "longest_edge": 1_000_000}
-        }
+        "images_kwargs": {"size": {"shortest_edge": 65_536, "longest_edge": 1_000_000}}
     }
     both = qwen(Qwen3_5Adapter, min_pixels=4_096, max_pixels=200_000)
     assert both._video_template_kwargs(IMAGE_CHAT) == {
         "processor_kwargs": {
-            "images_kwargs": {
-                "size": {"shortest_edge": 4_096, "longest_edge": 200_000}
-            }
+            "images_kwargs": {"size": {"shortest_edge": 4_096, "longest_edge": 200_000}}
         }
     }
     # Not without images, and not without the options; video is unchanged.
@@ -67,7 +65,7 @@ def test_invalid_values() -> None:
 def test_only_qwen_family_accepts_the_options() -> None:
     for cls in (Qwen3VLAdapter, Qwen3_5Adapter, Qwen3OmniAdapter):
         assert set(IMAGE_PIXEL_OPTIONS) <= set(cls.OPTIONS)
-    for cls in (Gemma4Adapter, MiniCPMo45Adapter):
+    for cls in (Gemma4Adapter, MiniCPMo45Adapter, Lfm3OmniAdapter, WeMMVideoAdapter):
         assert not set(IMAGE_PIXEL_OPTIONS) & set(cls.OPTIONS)
     gemma = Gemma4Adapter("m", None, None, {"max_pixels": 1_000})
     assert gemma.ignored_options == ("max_pixels",)

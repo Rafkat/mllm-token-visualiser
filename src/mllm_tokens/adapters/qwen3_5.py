@@ -13,12 +13,14 @@ class Qwen3_5Adapter(Qwen3VLAdapter):
     fixed-size state instead.
     """
 
-    ASSUMPTIONS = Qwen3VLAdapter.ASSUMPTIONS + (
+    KV_ASSUMPTIONS = (
         "KV cache: only full_attention layers (text_config.layer_types) keep "
         "keys and values per position; the fixed-size state of the "
         "linear_attention layers does not grow with the prompt and is not "
         "included.",
     )
+
+    ASSUMPTIONS = Qwen3VLAdapter.ASSUMPTIONS + KV_ASSUMPTIONS
 
     # Measured on Qwen3.5-2B (scripts/frame_count_check.py).
     ACTIVATION_VECTORS_PER_TOKEN = 40.8

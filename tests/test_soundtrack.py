@@ -23,7 +23,7 @@ from mllm_tokens.adapters.wemm import WeMMVideoAdapter
 from mllm_tokens.analyzer import Analyzer
 from mllm_tokens.cli import _options, app
 from mllm_tokens.media import has_audio_stream, load_soundtrack
-from mllm_tokens.report import TokenSegment
+from mllm_tokens.report import TokenSegment, TokenSpan
 from mllm_tokens.sweep import make_video
 
 VOCAB = {"<a>": 1, "<v>": 2, "x": 3}
@@ -149,6 +149,40 @@ def test_soundtrack_runs_must_all_be_matched() -> None:
         )
 
 
+def test_missing_soundtrack_cannot_steal_standalone_audio() -> None:
+    messages = [Message.user(Video("v.mp4"), Audio("a.wav"))]
+    input_ids, mask = ids("<v> <v> x <a> <a>")
+    with pytest.raises(ValueError, match="soundtrack"):
+        sound_adapter(soundtrack=True)._soundtrack_audio_segments(
+            messages,
+            input_ids,
+            mask,
+            audio_token="<a>",
+            video_counts=[2],
+            video_token="<v>",
+            keys={(0, 0)},
+        )
+
+
+def test_soundtrack_collector_is_local_to_each_call() -> None:
+    class Processor:
+        feature_extractor = SimpleNamespace(sampling_rate=16000)
+
+        def _multimodal_inputs_from_conversations(self, *args):
+            raise AssertionError("unexpected call")
+
+        def apply_chat_template(self, *args, **kwargs):
+            assert self is not shared
+            assert "_multimodal_inputs_from_conversations" not in vars(shared)
+            raise ValueError("decode failed")
+
+    shared = Processor()
+    adapter = Qwen3OmniAdapter("m", shared, None)
+    with pytest.raises(ValueError, match="decode failed"):
+        adapter._apply_with_soundtracks([])
+    assert "_multimodal_inputs_from_conversations" not in vars(shared)
+
+
 def test_soundtrack_detail_has_the_video_length(sound_video) -> None:
     adapter = sound_adapter(soundtrack=True)
     messages = [Message.user(Video(sound_video))]
@@ -157,9 +191,13 @@ def test_soundtrack_detail_has_the_video_length(sound_video) -> None:
         TokenSegment(0, 0, "user", "audio", 4),
     ]
     video, sound = adapter._build_media_details(
-        messages, segments, (), {(0, 0): {"frames_sampled": 8}}
+        messages,
+        segments,
+        (TokenSpan(2, 5, "template", message_index=0, content_index=0),),
+        {(0, 0): {"frames_sampled": 8}},
     )
     assert video.modality == "video" and video.properties["frames_sampled"] == 8
+    assert (video.overhead_tokens, sound.overhead_tokens) == (3, 0)
     assert sound.modality == "audio" and sound.source == str(sound_video)
     assert sound.properties["soundtrack"] is True
     assert "frames_sampled" not in sound.properties

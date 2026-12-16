@@ -2,7 +2,6 @@ from abc import ABC
 from typing import Any
 
 from mllm_tokens.adapters.base import (
-    IMAGE_PIXEL_OPTIONS,
     VIDEO_SAMPLING_OPTIONS,
     MediaModality,
     ModelAdapter,
@@ -19,9 +18,9 @@ QWEN_PLACEHOLDERS = {
 
 
 class QwenAdapter(ModelAdapter, ABC):
-    OPTIONS = VIDEO_SAMPLING_OPTIONS + IMAGE_PIXEL_OPTIONS
+    OPTIONS = VIDEO_SAMPLING_OPTIONS
     ASSUMPTIONS = (
-        "Images and videos are resized and sampled by the processor's default "
+        "Unless overridden, images and videos use the processor's default "
         "configuration (see media[].properties for the resulting grid).",
     )
 
@@ -51,7 +50,7 @@ class QwenAdapter(ModelAdapter, ABC):
         if size["shortest_edge"] > size["longest_edge"]:
             raise ValueError(
                 f"min_pixels {size['shortest_edge']:,} is larger than "
-                f"max_pixels {size['longest_edge']:,} (the processor default)."
+                f"max_pixels {size['longest_edge']:,} after applying defaults."
             )
         return {"images_kwargs": {"size": size}}
 
@@ -137,4 +136,3 @@ def _size_value(size: Any, key: str) -> int | None:
     """``size[key]`` from a dict or ``SizeDict``, or ``None``."""
     value = size.get(key) if isinstance(size, dict) else getattr(size, key, None)
     return value if isinstance(value, int) else None
-

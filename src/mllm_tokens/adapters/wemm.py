@@ -1,6 +1,6 @@
 from typing import Any
 
-from mllm_tokens.adapters.base import SOUNDTRACK_OPTION
+from mllm_tokens.adapters.base import SOUNDTRACK_OPTION, VIDEO_SAMPLING_OPTIONS
 from mllm_tokens.adapters.qwen3_5 import Qwen3_5Adapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenReport, TokenSegment
@@ -16,7 +16,7 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
     timestamps) and ``<|audio_pad|>`` runs for audio.
     """
 
-    ASSUMPTIONS = Qwen3_5Adapter.ASSUMPTIONS + (
+    ASSUMPTIONS = Qwen3_5Adapter.KV_ASSUMPTIONS + (
         "Audio tokens per item come from the processor's media_metadata: the "
         "processor puts a timestamp before each second of audio, so one clip "
         "is several <|audio_pad|> runs; the timestamps count as template "
@@ -28,7 +28,7 @@ class WeMMVideoAdapter(Qwen3_5Adapter):
         "puts each second of the video's audio in that second's frame group, "
         "and its token count comes from media_metadata.",
     )
-    OPTIONS = (*Qwen3_5Adapter.OPTIONS, SOUNDTRACK_OPTION)
+    OPTIONS = (*VIDEO_SAMPLING_OPTIONS, SOUNDTRACK_OPTION)
     # Measured on WeMM-Video-2B (scripts/frame_count_check.py).
     ACTIVATION_VECTORS_PER_TOKEN = 41.9
 

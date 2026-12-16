@@ -1,6 +1,7 @@
+from copy import copy
 from typing import Any
 
-from mllm_tokens.adapters.base import SOUNDTRACK_OPTION, _has_video
+from mllm_tokens.adapters.base import IMAGE_PIXEL_OPTIONS, SOUNDTRACK_OPTION, _has_video
 from mllm_tokens.adapters.qwen_adapter import QWEN_PLACEHOLDERS, QwenAdapter
 from mllm_tokens.inputs import Message
 from mllm_tokens.media import has_audio_stream, load_soundtrack
@@ -14,7 +15,7 @@ VIDEO_SAMPLE_FPS = 2.0
 
 
 class Qwen3OmniAdapter(QwenAdapter):
-    OPTIONS = (*QwenAdapter.OPTIONS, SOUNDTRACK_OPTION)
+    OPTIONS = (*QwenAdapter.OPTIONS, *IMAGE_PIXEL_OPTIONS, SOUNDTRACK_OPTION)
     ASSUMPTIONS = QwenAdapter.ASSUMPTIONS + (
         "KV cache covers the Thinker text decoder only; Talker generation "
         "memory is not included.",
@@ -123,8 +124,10 @@ class Qwen3OmniAdapter(QwenAdapter):
         the count does not depend on torchcodec. Videos without an audio
         track get no slot.
         """
-        processor = self.processor
-        collect = processor._multimodal_inputs_from_conversations
+        # Override the collector only for this call. Other analyses may use
+        # the same processor concurrently, including without a soundtrack.
+        processor = copy(self.processor)
+        collect = self.processor._multimodal_inputs_from_conversations
         rate = processor.feature_extractor.sampling_rate
 
         def with_soundtracks(
@@ -155,17 +158,14 @@ class Qwen3OmniAdapter(QwenAdapter):
             return images, videos, resolved_audio, extra
 
         processor._multimodal_inputs_from_conversations = with_soundtracks
-        try:
-            return processor.apply_chat_template(
-                normalized_messages,
-                tokenize=True,
-                return_dict=True,
-                return_tensors="pt",
-                load_audio_from_video=True,
-                **kwargs,
-            )
-        finally:
-            del processor._multimodal_inputs_from_conversations
+        return processor.apply_chat_template(
+            normalized_messages,
+            tokenize=True,
+            return_dict=True,
+            return_tensors="pt",
+            load_audio_from_video=True,
+            **kwargs,
+        )
 
     def _kv_cache_config(self) -> Any:
         # The Thinker decoder holds the autoregressive multimodal context.

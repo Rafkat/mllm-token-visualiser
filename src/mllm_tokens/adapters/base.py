@@ -216,7 +216,7 @@ class ModelAdapter(ABC):
             while end < len(runs) and runs[end][0] < boundary:
                 end += 1
             end -= standalone
-            if end < cursor:
+            if end <= cursor:
                 raise ValueError(f"Cannot find the soundtrack of video item {key}.")
             tokens = sum(length for _, length in runs[cursor:end])
             segments.append(_segment(source, "audio", tokens))
@@ -417,7 +417,8 @@ class ModelAdapter(ABC):
             )
 
             if isinstance(item, Video) and segment.modality == "audio":
-                # A video's soundtrack: its own entry, with the video's length.
+                # The video entry already owns this item's template overhead.
+                overhead = 0
                 probed = probe_media(item.path, "video")
                 properties: dict[str, Any] = {
                     "soundtrack": True,
