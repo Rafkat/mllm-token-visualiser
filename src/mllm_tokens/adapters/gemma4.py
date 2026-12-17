@@ -23,6 +23,8 @@ class Gemma4Adapter(ModelAdapter):
     # The video processor's fixed num_frames=32 overrides fps, so only an
     # exact frame count can be set.
     OPTIONS = ("num_frames",)
+    # Measured on gemma-4-E2B-it (scripts/frame_count_check.py).
+    ACTIVATION_VECTORS_PER_TOKEN = 77.6
     # Gemma4Processor returns one position row per 16 px patch, pooled into
     # soft tokens by the model (pooling_kernel_size**2 patches per token).
     POSITIONS_ARE_POOLED = False
@@ -252,6 +254,7 @@ class Gemma4UnifiedAdapter(Gemma4Adapter):
     """
 
     POSITIONS_ARE_POOLED = True
+    ACTIVATION_VECTORS_PER_TOKEN = None  # not measured
 
 
 @dataclass(frozen=True, slots=True)

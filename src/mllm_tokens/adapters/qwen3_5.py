@@ -13,12 +13,17 @@ class Qwen3_5Adapter(Qwen3VLAdapter):
     fixed-size state instead.
     """
 
-    ASSUMPTIONS = Qwen3VLAdapter.ASSUMPTIONS + (
+    KV_ASSUMPTIONS = (
         "KV cache: only full_attention layers (text_config.layer_types) keep "
         "keys and values per position; the fixed-size state of the "
         "linear_attention layers does not grow with the prompt and is not "
         "included.",
     )
+
+    ASSUMPTIONS = Qwen3VLAdapter.ASSUMPTIONS + KV_ASSUMPTIONS
+
+    # Measured on Qwen3.5-2B (scripts/frame_count_check.py).
+    ACTIVATION_VECTORS_PER_TOKEN = 40.8
 
     # Layer types that keep keys and values for every position.
     KV_LAYER_TYPES = ("full_attention", "indexed_attention")
@@ -46,6 +51,8 @@ class Qwen4Adapter(Qwen3_5Adapter):
     that also caches one compressed key (``indexer_kv_heads`` x
     ``indexer_head_dim``) per ``indexer_compress_ratio`` positions.
     """
+
+    ACTIVATION_VECTORS_PER_TOKEN = None  # not measured
 
     ASSUMPTIONS = Qwen3_5Adapter.ASSUMPTIONS + (
         "Qwen4 indexed_attention layers also cache the indexer's compressed "

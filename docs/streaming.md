@@ -2,7 +2,9 @@
 
 [Documentation index](README.md) · [Project README](../README.md)
 
-A second-by-second simulation of MiniCPM-o 4.5's full-duplex live mode.
+A second-by-second simulation of MiniCPM-o 4.5's full-duplex live mode (also Sage-Interaction's, which is built on it and keeps its duplex code: `mllm-tokens stream internlm/Sage-Interaction --seconds 60`).
+
+The `stream` command loads and executes the checkpoint’s processor code. Use it only with trusted repositories.
 
 `mllm-tokens stream` simulates the LLM KV cache of MiniCPM-o 4.5's full-duplex live mode (`model.as_duplex()`), second by second:
 
@@ -38,4 +40,38 @@ print(timeline.peak_tokens, timeline.final_tokens, timeline.window_events)
 timeline.save_html("stream.html")  # or timeline.to_json(), timeline.to_csv()
 ```
 
-This models the LLM cache only: the audio encoder's own streaming cache and the TTS model's cache are not included, and speaking units are counted at the cap. Only MiniCPM-o 4.5 is supported: the simulation follows its own duplex code. For chat sessions with any supported model, see Turn-by-turn growth.
+This models the LLM cache only: the audio encoder's own streaming cache and the TTS model's cache are not included, and speaking units are counted at the cap. `stream` supports MiniCPM-o 4.5 and models built on it only: the simulation follows its own duplex code. For JoyAI-VL-Interaction's request loop, see [below](#joyai-vl-interactions-request-loop-live). For chat sessions with any supported model, see Turn-by-turn growth.
+
+## JoyAI-VL-Interaction's request loop (`live`)
+
+JoyAI-VL-Interaction (built on Qwen3-VL-8B) serves live video differently: there is no persistent cache. Its live service (`services/webinfer/live_adapter.py` in the [GitHub repository](https://github.com/jd-opensource/JoyAI-VL-Interaction)) sends a fresh request to a vLLM server with prefix caching every second. `mllm-tokens live` simulates that loop with the defaults of the repository's start script:
+
+- A request holds the system prompt and the current *chunk*. Each second of the chunk is a user message, `<T.0 seconds>` and the frame, followed by the model's reply: `</silence>`, or `</response>` and a sentence. Frames are resized to at most 262,144 pixels before they are sent, so a 1280×720 frame goes as 682×384, 252 image tokens.
+- After `--chunk` frames (100), a summary model (Qwen3-VL-4B) summarises the chunk and the chunk starts again. Summaries go at the start of the first user message, under `[Video History]`.
+- Every `--compress-every` summaries (5) are compressed into one long-term memory block; the last `--memory-window` blocks (15) are kept. Requests include long-term memory only once the user has asked something (`--text SECOND:TEXT`).
+- Query indices start at zero. A 3 s stream accepts seconds 0, 1 and 2. A partial final second also gets a request. Queries outside the request range raise an error.
+- With `--async-lead` (10), the summary is written in the background. The first chunk's last 9 frames carry over into the next chunk, and each later summary enters the requests 9 seconds after its chunk ends.
+
+So a request grows by one frame (about 260 tokens) per second, falls back at each new chunk, and starts higher as summaries pile up, until compression replaces them with a shorter block. With prefix caching, a request reuses the previous request (its prompt and reply) while the chunk and the memory stay the same, so only the new second is computed. A new chunk or a new summary changes the first user message, and everything after the system prompt is computed again.
+
+```bash
+mllm-tokens live --seconds 1800                          # 30 minutes, silent model
+mllm-tokens live --seconds 1800 --speak 300-310 --text 600:"What is the person doing?"
+mllm-tokens live --media examples/assets/video_sample.mp4 -f csv -o live.csv
+```
+
+In Python:
+
+```python
+from mllm_tokens.live_loop import live_timeline
+
+timeline = live_timeline("jdopensource/JoyAI-VL-Interaction", seconds=1800)
+timeline.show()  # per chunk: frames, memory, first and last request, computed tokens
+print(timeline.peak_tokens, timeline.new_tokens, timeline.cache_hit_rate)
+for request in timeline.requests[95:105]:
+    print(request.index, request.prompt_tokens, request.new_tokens, request.event)
+```
+
+The simulator keeps a query in its original turn, including any carry-over frames. Once that turn leaves the chunk, it adds the latest query to the prefix. Cache reuse rounds down to whole blocks (`--block-size`, default 16). Replacing a visible memory block can invalidate the prefix even when its length stays constant. `peak_tokens` measures the longest prompt. `peak_kv_cache_bytes` includes the reply and may peak on another request.
+
+The frames, the template, the time markers, and the reply markers are counted with the model's processor. The simulation estimates prompt lengths by adding separately tokenized pieces. Token boundaries may shift when joined, and summary ranges use a representative time marker. The lengths of summaries (`--summary-tokens`, 3,000, the start script's target), memory blocks (`--memory-tokens`, 2,000), and spoken replies (`--reply-tokens`, 256, the reply cap) are inputs, as they depend on what the models write. Not modelled: the Q&A history, the background solver (`</delegation>`), several frames in one request, and the summary model's own requests. Other Qwen3-VL-family models are accepted, to see the same loop with another model's processor.

@@ -66,8 +66,8 @@ def test_qwen3omni_samples_videos_at_two_fps() -> None:
 
     adapter = Qwen3OmniAdapter("m", None, None)
 
-    assert adapter._video_sampling_kwargs(normalized) == {
+    assert adapter._video_template_kwargs(normalized) == {
         "processor_kwargs": {"do_sample_frames": True, "fps": 2.0}
     }
     image_only = Qwen3OmniAdapter._normalize_messages([Message.user(Image("a.jpg"))])
-    assert adapter._video_sampling_kwargs(image_only) == {}
+    assert adapter._video_template_kwargs(image_only) == {}

@@ -47,7 +47,7 @@ def get_adapter_class(model_id: str) -> type[ModelAdapter]:
     """Resolve an adapter from a Hugging Face model ID by name matching."""
     normalized = model_id.lower()
 
-    if "qwen3-vl" in normalized:
+    if "qwen3-vl" in normalized or normalized == "jdopensource/joyai-vl-interaction":
         return Qwen3VLAdapter
     elif "wemm-video" in normalized:
         return WeMMVideoAdapter
@@ -55,9 +55,9 @@ def get_adapter_class(model_id: str) -> type[ModelAdapter]:
         return Qwen4Adapter
     elif any(f"qwen3.{minor}-" in normalized for minor in (5, 6, 8)):
         return Qwen3_5Adapter
-    elif "qwen3-omni" in normalized:
+    elif "qwen3-omni" in normalized or normalized == "muyehuang/duplexomni":
         return Qwen3OmniAdapter
-    elif "minicpm-o-4_5" in normalized:
+    elif "minicpm-o-4_5" in normalized or normalized == "internlm/sage-interaction":
         return MiniCPMo45Adapter
     elif "gemma-4-12b" in normalized:
         return Gemma4UnifiedAdapter
