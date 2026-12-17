@@ -6,6 +6,8 @@ Estimate the largest input that fits a context, KV-cache or total GPU memory bud
 
 `mllm-tokens fit` works backwards from `sweep`: it finds the most images of one size in one prompt, or the most seconds of video or audio, that fit a budget.
 
+Check the warnings for each model before comparing budgets. For example, a video-only model can ignore `--soundtrack`. In JSON, `settings.options` records the requested options. Each result lists the options its adapter accepts in `accepted_options` and collects distinct `warnings` from all successful probes.
+
 ```bash
 mllm-tokens fit image -m Qwen/Qwen3-Omni-30B-A3B-Instruct --reserve 1024     # images of 1280×720 within the context
 mllm-tokens fit video -m google/gemma-4-e4b-it -m Qwen/Qwen3-VL-8B-Instruct --memory 1GiB

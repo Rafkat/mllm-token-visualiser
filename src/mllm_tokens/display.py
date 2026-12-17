@@ -1285,6 +1285,8 @@ def render_fit(report: Any) -> RenderableType:
             table.add_row(result.model_id, "—", "error", *[""] * (5 if video else 3))
             notes.append(Text(f"✗ Error: {result.model_id}: {result.error}"))
             continue
+        for warning in result.warnings:
+            notes.append(Text(f"⚠ {result.model_id}: {warning}"))
         binding = min(result.budget, key=result.budget.__getitem__)
         budget = f"{result.budget_tokens:,} ({binding}"
         if result.reserve_tokens:

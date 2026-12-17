@@ -109,6 +109,8 @@ class FitResult:
     activation_bytes_per_token: int | None = None
     activation_calibrated: bool | None = None
     error: str | None = None
+    accepted_options: dict[str, Any] = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
 
     @property
     def unit(self) -> str:
@@ -336,6 +338,7 @@ def _fit_one(
     probes: dict[int, FitProbe] = {}
     budget: dict[str, int] = {}
     state: dict[str, Any] = {}
+    warnings: dict[str, None] = {}
 
     def probe(amount: int) -> FitProbe:
         if amount in probes:
@@ -345,7 +348,10 @@ def _fit_one(
             report = analyzer.analyze([message], kv_cache_dtype=kv_cache_dtype)
         except Exception as error:  # noqa: BLE001 - see _AnalysisError
             raise _AnalysisError(f"{type(error).__name__}: {error}") from error
+        for warning in getattr(report, "warnings", ()):
+            warnings[warning] = None
         if not state:
+            state["accepted_options"] = dict(report.metadata.get("options", {}))
             state["per_token"] = report.kv_cache_bytes_per_token
             limit_tokens = context or report.metadata.get("max_position_embeddings")
             if isinstance(limit_tokens, int):
@@ -430,6 +436,8 @@ def _fit_one(
         weights_bytes=state.get("weights_bytes"),
         activation_bytes_per_token=state.get("activation_bytes_per_token"),
         activation_calibrated=state.get("activation_calibrated"),
+        accepted_options=state["accepted_options"],
+        warnings=tuple(warnings),
     )
 
 

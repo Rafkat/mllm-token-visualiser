@@ -60,6 +60,8 @@ All values are architectural estimates. They exclude model weights, encoder acti
 
 ## Total GPU memory (`memory`, `fit --gpu-memory`)
 
+`memory` prints analysis warnings alongside the estimate. Its JSON includes `requested_options`, `accepted_options` and `warnings` so you can check whether the adapter ignored any settings.
+
 The KV cache is one part of what a GPU needs. `mllm-tokens memory` estimates all three parts for one prompt, and `fit --gpu-memory` finds the largest input whose total fits a card:
 
 - **Weights**: the checkpoint's parameter counts per dtype, from the Hub's safetensors metadata (or the headers of every top-level `.safetensors` file in a local folder, which should contain just one checkpoint). No weights are downloaded. `--weights-dtype bfloat16` counts floating-point weights at that dtype, as when a checkpoint is loaded with `dtype=...`. The whole checkpoint is counted, including parts a run may not load, such as an omni model's speech decoder or multi-token-prediction layers.

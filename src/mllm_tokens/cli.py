@@ -1228,12 +1228,20 @@ def memory(
         else MemoryFormat.table
     )
     if fmt is MemoryFormat.json:
-        data = {**estimate.to_dict(), "gpu_bytes": gpu_bytes}
+        data = {
+            **estimate.to_dict(),
+            "gpu_bytes": gpu_bytes,
+            "requested_options": options or {},
+            "accepted_options": report.metadata.get("options", {}),
+            "warnings": report.warnings,
+        }
         _emit(json.dumps(data, indent=2), output)
     else:
         console = _file_console(output) if output else Console()
         try:
             console.print(render_gpu_memory(estimate, gpu_bytes))
+            for warning in report.warnings:
+                console.print(f"⚠ Warning: {warning}", markup=False)
         finally:
             if output:
                 console.file.close()

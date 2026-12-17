@@ -101,6 +101,34 @@ def test_images_from_a_linear_guess(tmp_path) -> None:
     assert result.budget == {"context": 1000} and not result.limited
 
 
+def test_fit_retains_options_and_deduplicates_warnings(tmp_path) -> None:
+    from rich.console import Console
+
+    class Warned(FakeAnalyzer):
+        def analyze(self, messages, **options):
+            report = super().analyze(messages, **options)
+            report.metadata["options"] = {"num_frames": 4}
+            report.warnings = ("soundtrack ignored",)
+            if report.total_tokens > 100:
+                report.warnings += ("long video",)
+            return report
+
+    report = fit(
+        ["toy"],
+        "video",
+        options={"num_frames": 4, "soundtrack": True},
+        workdir=tmp_path,
+        load_analyzer=lambda model, **kwargs: Warned(model),
+    )
+    data = json.loads(report.to_json())
+    assert data["settings"]["options"]["soundtrack"] is True
+    assert data["results"][0]["accepted_options"] == {"num_frames": 4}
+    assert data["results"][0]["warnings"] == ["soundtrack ignored", "long video"]
+    console = Console(record=True, width=160)
+    report.show(console=console)
+    assert console.export_text().count("toy: soundtrack ignored") == 1
+
+
 def test_memory_budget_and_reserve(tmp_path) -> None:
     # 5,000 bytes of KV cache hold 500 tokens; 100 are kept for the answer.
     result = run("image", tmp_path, memory_bytes=5000, reserve=100)

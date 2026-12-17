@@ -252,7 +252,11 @@ def test_memory_command(monkeypatch) -> None:
 
     class FakeAnalyzer(Analyzer):
         def analyze(self, messages, **kwargs):
-            return SimpleNamespace(total_tokens=1_000)
+            return SimpleNamespace(
+                total_tokens=1_000,
+                warnings=("soundtrack ignored",),
+                metadata={"options": {"num_frames": 4}},
+            )
 
     monkeypatch.setattr(
         analyzer_module,
@@ -263,17 +267,20 @@ def test_memory_command(monkeypatch) -> None:
         "mllm_tokens.gpu_memory.parameter_counts", lambda model_id: {"BF16": GiB}
     )
     runner = CliRunner()
-    result = runner.invoke(app, ["memory", "org/m", "hi", "--gpu", "12GiB"])
+    args = ["memory", "org/m", "hi", "--num-frames", "4", "--soundtrack"]
+    result = runner.invoke(app, [*args, "--gpu", "12GiB"])
     assert result.exit_code == 0, result.output
     assert "Weights" in result.output and "2.00 GiB" in result.output
     assert "Fits in 12.00 GiB" in result.output
+    assert "soundtrack ignored" in result.output
 
-    result = runner.invoke(
-        app, ["memory", "org/m", "hi", "--gpu", "1GiB", "-f", "json"]
-    )
+    result = runner.invoke(app, [*args, "--gpu", "1GiB", "-f", "json"])
     assert result.exit_code == 1
     data = json.loads(result.output)
     assert data["weights_bytes"] == 2 * GiB and data["gpu_bytes"] == GiB
+    assert data["warnings"] == ["soundtrack ignored"]
+    assert data["requested_options"] == {"num_frames": 4, "soundtrack": True}
+    assert data["accepted_options"] == {"num_frames": 4}
 
     def missing_metadata(model_id):
         raise ValueError(f"{model_id} has no safetensors metadata")
