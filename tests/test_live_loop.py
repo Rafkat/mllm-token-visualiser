@@ -162,6 +162,15 @@ def test_invalid_settings() -> None:
         simulate_live(PIECES, 10, chunk=10, async_lead=11)
 
 
+def test_live_text_must_target_an_existing_request() -> None:
+    for index in (-1, 0.5, 3):
+        with pytest.raises(ValueError, match="text at second"):
+            simulate_live(PIECES, 3, text={index: "hello"})
+    plain = simulate_live(PIECES, 3)
+    asked = simulate_live(PIECES, 3, text={2: "hello"})
+    assert asked[-1].prompt_tokens > plain[-1].prompt_tokens
+
+
 class FakeAnalyzer:
     """Qwen3-VL-like counts: system 20 tokens, a frame 252 + marker 5."""
 
@@ -245,3 +254,5 @@ def test_cli_live_command(monkeypatch) -> None:
     result = runner.invoke(app, ["live", "--seconds", "5", "-f", "csv"])
     assert result.exit_code == 0 and result.output.startswith("index,")
     assert runner.invoke(app, ["live"]).exit_code != 0
+    invalid = runner.invoke(app, ["live", "--seconds", "5", "--text", "inf:hello"])
+    assert invalid.exit_code == 2 and "invalid text" in invalid.output

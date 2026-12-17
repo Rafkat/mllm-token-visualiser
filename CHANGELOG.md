@@ -100,6 +100,13 @@ behaviour).
 
 ### Fixed
 
+- Video and soundtrack columns stay aligned across models in `compare`.
+  Terminal and HTML reports preserve separate media details and overhead.
+- `fit` and `memory` show warnings for ignored options. `live` rejects queries
+  outside the simulated requests.
+- Explicit MiniCPM frame counts use complete tenths of a second even at
+  floating-point boundaries. Qwen3-Omni uses the same sampling settings in
+  analysis and the frame-count experiment.
 - `fit --memory` with sliding-window models (Gemma 4, LFM3-Omni): the
   memory limit came from the average KV bytes per token of the first,
   short prompt, which is higher than in a long one, so far less was said to

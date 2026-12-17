@@ -313,7 +313,7 @@ def parse_texts(values: Sequence[str]) -> dict[int, str]:
         second, separator, text = value.partition(":")
         try:
             index = math.floor(float(second))
-        except ValueError:
+        except (ValueError, OverflowError):
             index = -1
         if not separator or index < 0 or not text:
             raise ValueError(f"invalid text {value!r}; use SECOND:TEXT")

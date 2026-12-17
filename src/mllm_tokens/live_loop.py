@@ -338,6 +338,11 @@ def simulate_live(
     ):
         raise ValueError("invalid speaking range")
     texts = dict(text or {})
+    for index in texts:
+        if type(index) is not int or not 0 <= index < seconds:
+            raise ValueError(
+                f"text at second {index!r} requires an index from 0 to {seconds - 1}"
+            )
     first_target = chunk - async_lead + 1 if async_lead else chunk
 
     turns: list[tuple[int, bool, str | None]] = []  # (second, speaking, query)
