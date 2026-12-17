@@ -595,6 +595,32 @@ def test_qwen_fit_video_budget(cap, seconds, per_frame, total, next_total):
     assert result.over.total_tokens == next_total
 
 
+def test_omni_frame_experiment_matches_analyzer(tmp_path) -> None:
+    from mllm_tokens.sweep import make_video
+
+    path = tmp_path / "frames.mp4"
+    make_video(path, 6, 320, 240, 8)
+    messages = [Message.user(Video(path), Text("Describe."))]
+    for options, expected in (({}, 12), ({"num_frames": 8}, 8)):
+        analyzer = Analyzer.from_pretrained(
+            "Qwen/Qwen3-Omni-30B-A3B-Instruct", options=options
+        )
+        report = analyzer.analyze(messages)
+        assert report.media[0].properties["frames_sampled"] == expected
+        # Reproduce the input construction in scripts/frame_count_check.py.
+        adapter = analyzer._adapter
+        normalized = adapter._normalize_messages(messages)
+        inputs = adapter.processor.apply_chat_template(
+            normalized,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_dict=True,
+            return_tensors="pt",
+            **adapter._video_template_kwargs(normalized),
+        )
+        assert report.token_ids == tuple(inputs["input_ids"][0].tolist())
+
+
 def test_mixed_soundtracks_and_standalone_audio(tmp_path) -> None:
     from mllm_tokens.sweep import make_video
 

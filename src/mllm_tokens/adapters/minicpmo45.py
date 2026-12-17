@@ -434,14 +434,14 @@ def video_frame_times(
     ``num_frames`` spreads exactly that many over the grid (at most one per
     0.1 s), with no cap.
     """
-    grid = [round(i * 0.1, 1) for i in range(max(1, int(duration / 0.1)))]
+    # Explicit counts use complete tenths (0.3 / 0.1 rounds below 3).
+    # Keep minicpmo-utils 1.0.6's original grid for default long videos.
     if num_frames is not None:
+        grid = [i / 10 for i in range(max(1, int(duration * 10)))]
         return uniform_sample(grid, num_frames)
-    if fps is not None:
-        count = math.ceil(duration * fps)
-        if count > max_frames:
-            return uniform_sample(grid, max_frames)
-        return [i / fps for i in range(count)]
-    if duration > max_frames:
+    rate = fps if fps is not None else VIDEO_SAMPLE_FPS
+    count = math.ceil(duration * rate)
+    if count > max_frames:
+        grid = [round(i * 0.1, 1) for i in range(max(1, int(duration / 0.1)))]
         return uniform_sample(grid, max_frames)
-    return [float(i) for i in range(math.ceil(duration))]
+    return [i / rate for i in range(count)]

@@ -72,7 +72,7 @@ Each adapter passes the setting the way its processor takes it. Checked on the r
 | Qwen3-Omni | 2 fps (the model card's pipeline; the processor alone keeps every source frame) | ✅ | ✅ | Asking for more frames than the file has is an error. |
 | LFM3-Omni | 2 fps, 4 to 384 frames | ✅ | ✅ | The pixel bound keeps tokens near 12,000–13,000 however many frames. |
 | WeMM-Video | 2 fps, 4 to 128 frames | ✅, at most 128 | ✅, at most 128 frames | |
-| MiniCPM-o 4.5 | 1 fps, at most 64 frames (spread out beyond 64 s) | ✅ (spread evenly, no cap) | ✅ (same 64-frame cap) | Frames are sampled by the adapter, as `minicpmo-utils` does; each is one 64-token image. |
+| MiniCPM-o 4.5 | 1 fps, at most 64 frames (spread out beyond 64 s) | ✅ (spread evenly, no 64-frame cap) | ✅ (same 64-frame cap) | An explicit count samples at most one frame per complete tenth of a second, with at least one frame for short clips. Each frame is one 64-token image. |
 | Nemotron 3 Nano Omni | 2 fps, at most 256 frames | ✅ (spread evenly, repeated when the file has fewer) | ✅ (same 256-frame cap) | Frames are sampled by the adapter; the processor stamps them with the matching rate. |
 
 Processors that pair frames (the Qwen family, LFM3-Omni, WeMM-Video) round the count to an even number: 1 fps over a 25 s clip gives 26 frames with Qwen3-VL and 24 with Qwen3-Omni and WeMM-Video. To see how sampling changes what fits in memory, run `fit video` with and without the option ([What fits](fit.md)):

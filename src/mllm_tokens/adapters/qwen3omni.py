@@ -39,15 +39,7 @@ class Qwen3OmniAdapter(QwenAdapter):
         normalized_messages = self._normalize_messages(messages)
         soundtracks, soundtrack_warnings = self._soundtrack_keys(messages)
 
-        template_kwargs = self._video_sampling_kwargs(normalized_messages)
-        image_kwargs = self._image_processor_kwargs(normalized_messages)
-        if image_kwargs:
-            template_kwargs = {
-                "processor_kwargs": {
-                    **template_kwargs.get("processor_kwargs", {}),
-                    **image_kwargs,
-                }
-            }
+        template_kwargs = self._video_template_kwargs(normalized_messages)
         if soundtracks:
             inputs = self._apply_with_soundtracks(
                 normalized_messages,
@@ -172,10 +164,12 @@ class Qwen3OmniAdapter(QwenAdapter):
         # Talker-generation memory is not part of the input-context estimate.
         return self.config.thinker_config.text_config
 
-    def _video_sampling_kwargs(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+    def _video_processor_kwargs(self, messages):
         if not _has_video(messages):
             return {}
         # The processor alone keeps every source frame; sample as the model
         # card does (2 fps) unless num_frames or video_fps is given.
-        sampling = self._video_processor_kwargs(messages) or {"fps": VIDEO_SAMPLE_FPS}
-        return {"processor_kwargs": {"do_sample_frames": True, **sampling}}
+        sampling = super()._video_processor_kwargs(messages) or {
+            "fps": VIDEO_SAMPLE_FPS
+        }
+        return {"do_sample_frames": True, **sampling}

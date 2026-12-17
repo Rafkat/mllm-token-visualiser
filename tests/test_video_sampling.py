@@ -38,11 +38,15 @@ def test_each_family_maps_the_options_to_its_processor() -> None:
     }
     assert wemm._video_processor_kwargs(VIDEO_CHAT) == {"fps": 1.0}
     # Qwen3-Omni's processor samples only when asked; 2 fps by default.
-    assert omni._video_sampling_kwargs(VIDEO_CHAT) == {
+    assert omni._video_template_kwargs(VIDEO_CHAT) == {
         "processor_kwargs": {"do_sample_frames": True, "num_frames": 16}
     }
-    assert omni_default._video_sampling_kwargs(VIDEO_CHAT) == {
+    assert omni_default._video_template_kwargs(VIDEO_CHAT) == {
         "processor_kwargs": {"do_sample_frames": True, "fps": 2.0}
+    }
+    omni_rate = adapter(Qwen3OmniAdapter, video_fps=1)
+    assert omni_rate._video_template_kwargs(VIDEO_CHAT) == {
+        "processor_kwargs": {"do_sample_frames": True, "fps": 1.0}
     }
     # apply_chat_template takes them in processor_kwargs, except WeMM's.
     assert qwen._video_template_kwargs(VIDEO_CHAT) == {
@@ -51,7 +55,7 @@ def test_each_family_maps_the_options_to_its_processor() -> None:
     assert wemm._video_template_kwargs(VIDEO_CHAT) == {"fps": 1.0}
     # Nothing is passed without video, or without the options.
     assert qwen._video_processor_kwargs(TEXT_CHAT) == {}
-    assert omni._video_sampling_kwargs(TEXT_CHAT) == {}
+    assert omni._video_template_kwargs(TEXT_CHAT) == {}
     assert adapter(Qwen3VLAdapter)._video_processor_kwargs(VIDEO_CHAT) == {}
 
 
@@ -75,6 +79,11 @@ def test_invalid_options() -> None:
         adapter(Qwen3VLAdapter, num_frames=2.5)
     with pytest.raises(ValueError, match="video_fps"):
         adapter(Qwen3VLAdapter, video_fps=0)
+    for bad in (True, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="video_fps"):
+            adapter(Qwen3VLAdapter, video_fps=bad)
+        with pytest.raises(ValueError, match="num_frames"):
+            adapter(Qwen3VLAdapter, num_frames=bad)
 
 
 def test_minicpm_frame_times() -> None:

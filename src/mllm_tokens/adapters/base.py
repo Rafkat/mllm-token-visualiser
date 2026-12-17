@@ -1,3 +1,4 @@
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -82,13 +83,19 @@ class ModelAdapter(ABC):
         if num_frames is not None and fps is not None:
             raise ValueError("Give num_frames or video_fps, not both.")
         if num_frames is not None:
-            if int(num_frames) != num_frames or int(num_frames) < 1:
+            if (
+                isinstance(num_frames, bool)
+                or not isinstance(num_frames, int | float)
+                or (isinstance(num_frames, float) and not num_frames.is_integer())
+                or num_frames < 1
+            ):
                 raise ValueError("num_frames must be a whole number of at least 1")
             num_frames = int(num_frames)
         if fps is not None:
-            if float(fps) <= 0:
-                raise ValueError("video_fps must be greater than zero")
-            fps = float(fps)
+            rate = float(fps)
+            if isinstance(fps, bool) or not math.isfinite(rate) or rate <= 0:
+                raise ValueError("video_fps must be finite and greater than zero")
+            fps = rate
         return num_frames, fps
 
     def _image_pixels(self) -> tuple[int | None, int | None]:
