@@ -1353,7 +1353,32 @@ def load_messages(path: Path) -> list[Message]:
         raise typer.BadParameter(str(error)) from None
 
 
+def _item_columns(
+    results: list[tuple[str, TokenReport | str]],
+) -> list[tuple[int, int, str]]:
+    # A soundtrack shares the video's input position. Keep both columns even
+    # when the first model ignores the soundtrack.
+    keys = {
+        (s.message_index, s.content_index, s.modality)
+        for _, report in results
+        if isinstance(report, TokenReport)
+        for s in report.segments
+    }
+    return sorted(keys, key=lambda k: (k[0], k[1], TOKEN_KINDS.index(k[2])))
+
+
+def _item_counts(
+    report: TokenReport, columns: list[tuple[int, int, str]]
+) -> list[int | None]:
+    tokens = {
+        (s.message_index, s.content_index, s.modality): s.tokens
+        for s in report.segments
+    }
+    return [tokens.get(key) for key in columns]
+
+
 def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
+    columns = _item_columns(results)
     rows = []
     for model, result in results:
         row: dict[str, Any] = {"model": model}
@@ -1365,7 +1390,7 @@ def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
             row["total_tokens"] = result.total_tokens
             row |= result.tokens_by_kind()
             row["kv_cache_bytes"] = result.kv_cache_bytes
-            row["items"] = [segment.tokens for segment in result.segments]
+            row["items"] = _item_counts(result, columns)
             row["messages"] = [
                 entry.tokens
                 for entry in result.tokens_by_message()
@@ -1493,22 +1518,16 @@ def _items_table(results: list[tuple[str, TokenReport | str]]) -> Table | None:
     if not reports:
         return None
 
-    first = reports[0][1]
-    keys = [(s.message_index, s.content_index) for s in first.segments]
+    columns = _item_columns(results)
 
     table = Table(title="Tokens per input item", title_justify="left", box=None)
     table.add_column("Model")
-    for segment in first.segments:
-        table.add_column(
-            f"{segment.message_index}.{segment.content_index} {segment.modality}",
-            justify="right",
-        )
+    for message, item, modality in columns:
+        table.add_column(f"{message}.{item} {modality}", justify="right")
 
     for model, report in reports:
-        tokens = {(s.message_index, s.content_index): s.tokens for s in report.segments}
-        table.add_row(
-            model, *(f"{tokens[key]:,}" if key in tokens else "—" for key in keys)
-        )
+        counts = _item_counts(report, columns)
+        table.add_row(model, *(f"{n:,}" if n is not None else "—" for n in counts))
 
     return table
 

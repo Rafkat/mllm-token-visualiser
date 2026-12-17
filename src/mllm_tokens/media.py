@@ -92,6 +92,8 @@ def load_soundtrack(path: str | Path, sampling_rate: int) -> "np.ndarray":
     import numpy as np
 
     with av.open(str(path)) as container:
+        if not container.streams.audio:
+            raise ValueError(f"{path} has no audio track")
         stream = container.streams.audio[0]
         resampler = av.AudioResampler(format="flt", layout="mono", rate=sampling_rate)
         chunks = [

@@ -28,6 +28,8 @@ mllm-tokens compare examples/assets/video_sample.mp4 "Describe the video." \
 
 Other options: `--trust-remote-code` (MiniCPM-o, Nemotron, LFM3-Omni, WeMM-Video, and Qwen4 processors), `--kv-dtype` ([KV-cache estimation](kv-cache.md)), `--no-generation-prompt`, `--embed-media` for HTML, and the processing options `--max-slice-nums` (MiniCPM-o image slicing), `--num-frames`, and `--video-fps` (video sampling; see [Supported models](models.md#video-sampling---num-frames---video-fps)), `--soundtrack` (count each video's audio track; see [Video soundtrack](models.md#video-soundtrack---soundtrack)), and `--no-frame-cap` (Qwen3-VL family: count frames without the reference pipeline's per-frame cap; see [Qwen frame cap](models.md#qwen-frame-cap---no-frame-cap)), and `--min-pixels` / `--max-pixels` (Qwen image resolution; see [Image resolution](models.md#image-resolution---min-pixels---max-pixels)). With several messages, `compare` adds a "Tokens per message" table and marks each model's largest message with `*`. In `compare`, a model that fails (for example, one that does not accept the given modality) is shown as an error row and the others are still compared.
 
+With `--soundtrack`, the video and its audio have separate columns at the same input position. A model that omits the track shows `—` in the audio column and `null` at that position in the JSON `items` array.
+
 Output of the `compare` command above with the 25 s sample video (processor and config files only, transformers 5.26.0):
 
 ```text

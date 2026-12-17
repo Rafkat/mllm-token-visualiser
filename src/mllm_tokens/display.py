@@ -172,13 +172,13 @@ def _items_table(report: TokenReport) -> Table:
     table.add_column("Share", justify="right")
     table.add_column("Details", overflow="fold")
 
-    media = {(m.message_index, m.content_index): m for m in report.media}
+    media = {(m.message_index, m.content_index, m.modality): m for m in report.media}
     text_previews = _text_previews(report.spans)
     total = report.total_tokens or 1
 
     for segment in report.segments:
         key = (segment.message_index, segment.content_index)
-        detail = media.get(key)
+        detail = media.get((*key, segment.modality))
 
         if detail is not None:
             details = describe_media(detail)
