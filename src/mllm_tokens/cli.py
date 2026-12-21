@@ -68,10 +68,21 @@ class TurnsFormat(StrEnum):
     html = "html"
 
 
+class LiveFormat(StrEnum):
+    table = "table"
+    json = "json"
+    csv = "csv"
+
+
 class WindowArg(StrEnum):
     off = "off"
     basic = "basic"
     context = "context"
+
+
+class MemoryFormat(StrEnum):
+    table = "table"
+    json = "json"
 
 
 class FitFormat(StrEnum):
@@ -129,7 +140,7 @@ NumFramesOpt = Annotated[
     typer.Option(
         "--num-frames",
         min=1,
-        help="Video: sample exactly N frames instead of the model's default.",
+        help="Video: request N frames, subject to processor limits.",
     ),
 ]
 VideoFpsOpt = Annotated[
@@ -141,12 +152,54 @@ VideoFpsOpt = Annotated[
         "(not Gemma 4).",
     ),
 ]
+SoundtrackOpt = Annotated[
+    bool,
+    typer.Option(
+        "--soundtrack",
+        help="Video: count each video's audio track too, interleaved with its "
+        "frames (Qwen3-Omni, LFM3-Omni, WeMM-Video, MiniCPM-o).",
+    ),
+]
+FrameCapOpt = Annotated[
+    bool,
+    typer.Option(
+        "--frame-cap/--no-frame-cap",
+        help="Qwen3-VL, Qwen3.5, Qwen4: cap each video frame's resolution as "
+        "qwen-vl-utils does (default on).",
+    ),
+]
+MinPixelsOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--min-pixels",
+        min=1,
+        help="Images: resize to at least N pixels (Qwen family; default: the "
+        "processor's).",
+    ),
+]
+MaxPixelsOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--max-pixels",
+        min=1,
+        help="Images: resize to at most N pixels (Qwen family; default: the "
+        "processor's).",
+    ),
+]
 MaxSlicesOpt = Annotated[
     int | None,
     typer.Option(
         "--max-slice-nums",
         min=1,
         help="MiniCPM-o: most slices per image (processor default 9; 1: none).",
+    ),
+]
+WeightsDtypeOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--weights-dtype",
+        help="Count floating-point weights at this dtype (bfloat16, float16, "
+        "float32, float8) instead of the checkpoint's.",
     ),
 ]
 DtypeOpt = Annotated[
@@ -186,6 +239,10 @@ def analyze(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
     show_template: Annotated[
@@ -207,7 +264,15 @@ def analyze(
         trust_remote_code,
         kv_dtype,
         generation_prompt,
-        _options(max_slice_nums, num_frames, video_fps),
+        _options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
     )
     fmt = output_format or _format_from_suffix(output) or AnalyzeFormat.table
 
@@ -242,6 +307,10 @@ def compare(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -263,7 +332,15 @@ def compare(
                 trust_remote_code,
                 kv_dtype,
                 generation_prompt,
-                _options(max_slice_nums, num_frames, video_fps),
+                _options(
+                    max_slice_nums,
+                    num_frames,
+                    video_fps,
+                    soundtrack,
+                    frame_cap,
+                    min_pixels,
+                    max_pixels,
+                ),
             )
         except Exception as error:  # noqa: BLE001 - shown per model, run continues
             results.append((model, f"{type(error).__name__}: {error}"))
@@ -324,6 +401,10 @@ def conversations(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
     generation_prompt: GenerationOpt = True,
 ) -> None:
@@ -345,7 +426,15 @@ def conversations(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps),
+        **_load_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
     )
     total = len(items)
     done = 0
@@ -413,6 +502,10 @@ def turns(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how the context and KV cache grow message by message.
@@ -428,7 +521,15 @@ def turns(
     analyzer = Analyzer.from_pretrained(
         model,
         trust_remote_code=trust_remote_code,
-        **_load_options(max_slice_nums, num_frames, video_fps),
+        **_load_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
     )
     count = len(step_indices(messages))
     done = 0
@@ -477,7 +578,10 @@ def turns(
 @app.command()
 def stream(
     model: Annotated[
-        str, typer.Argument(help="MiniCPM-o 4.5 model ID or path.")
+        str,
+        typer.Argument(
+            help="MiniCPM-o 4.5 (or Sage-Interaction, built on it) model ID or path."
+        ),
     ] = "openbmb/MiniCPM-o-4_5",
     media: Annotated[
         Path | None,
@@ -623,6 +727,152 @@ def stream(
 
 
 @app.command()
+def live(
+    model: Annotated[
+        str,
+        typer.Argument(help="JoyAI-VL-Interaction (or a Qwen3-VL-family) model."),
+    ] = "jdopensource/JoyAI-VL-Interaction",
+    media: Annotated[
+        Path | None,
+        typer.Option(
+            "--media",
+            help="Video to stream (its length and frame size).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    seconds: Annotated[
+        float | None,
+        typer.Option("--seconds", min=0, help="Stream length without --media."),
+    ] = None,
+    frame_size: Annotated[
+        str, typer.Option("--frame-size", help="Without --media: WIDTHxHEIGHT.")
+    ] = "1280x720",
+    frame_pixels: Annotated[
+        int,
+        typer.Option(
+            "--frame-pixels",
+            min=1,
+            help="Frames are resized to at most N pixels.",
+        ),
+    ] = 262144,
+    chunk: Annotated[
+        int, typer.Option("--chunk", min=1, help="Frames per chunk (CHUNK).")
+    ] = 100,
+    compress_every: Annotated[
+        int,
+        typer.Option(
+            "--compress-every",
+            min=1,
+            help="Summaries per long-term memory block (COMPRESS_EVERY_N_CHUNKS).",
+        ),
+    ] = 5,
+    async_lead: Annotated[
+        int,
+        typer.Option(
+            "--async-lead",
+            min=0,
+            help="Background summary lead in frames "
+            "(ASYNC_SUMMARY_LEAD_FRAMES; 0: off).",
+        ),
+    ] = 10,
+    summary_tokens: Annotated[
+        int, typer.Option("--summary-tokens", min=0, help="Tokens of a chunk summary.")
+    ] = 3000,
+    memory_tokens: Annotated[
+        int,
+        typer.Option(
+            "--memory-tokens", min=0, help="Tokens of a long-term memory block."
+        ),
+    ] = 2000,
+    memory_window: Annotated[
+        int,
+        typer.Option("--memory-window", min=0, help="Long-term memory blocks kept."),
+    ] = 15,
+    reply_tokens: Annotated[
+        int, typer.Option("--reply-tokens", min=0, help="Tokens of a spoken reply.")
+    ] = 256,
+    speak: Annotated[
+        list[str] | None,
+        typer.Option("--speak", help="START-END seconds in which the model speaks."),
+    ] = None,
+    text: Annotated[
+        list[str] | None,
+        typer.Option("--text", help="SECOND:TEXT, a user query sent in that second."),
+    ] = None,
+    block_size: Annotated[
+        int, typer.Option("--block-size", min=1, help="Prefix-cache block size.")
+    ] = 16,
+    output_format: Annotated[
+        LiveFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Simulate JoyAI-VL-Interaction's live loop: one fresh request per second.
+
+    Each request holds the system prompt, the current chunk's frames and
+    replies, and the summaries of earlier chunks; prefix caching reuses the
+    previous request until the chunk or the memory changes. Summary and
+    reply lengths are inputs; the rest is counted with the processor.
+    """
+    from mllm_tokens.live_loop import live_timeline
+    from mllm_tokens.streaming import parse_ranges, parse_texts
+    from mllm_tokens.sweep import parse_size
+
+    try:
+        size = parse_size(frame_size)
+        ranges = parse_ranges(speak or [])
+        texts = parse_texts(text or [])
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    if media is None and not seconds:
+        raise typer.BadParameter("give --media or --seconds")
+    try:
+        timeline = live_timeline(
+            model,
+            seconds=seconds,
+            media=media,
+            frame_size=size,
+            max_pixels=frame_pixels,
+            chunk=chunk,
+            compress_every=compress_every,
+            async_lead=async_lead,
+            summary_tokens=summary_tokens,
+            memory_tokens=memory_tokens,
+            memory_window=memory_window,
+            reply_tokens=reply_tokens,
+            speak=ranges,
+            text=texts,
+            block_size=block_size,
+            kv_cache_dtype=kv_dtype,
+        )
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {".json": LiveFormat.json, ".csv": LiveFormat.csv}.get(
+        suffix, LiveFormat.table
+    )
+    if fmt is LiveFormat.table:
+        console = _file_console(output) if output else Console()
+        try:
+            timeline.show(console=console)
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    else:
+        render = timeline.to_json if fmt is LiveFormat.json else timeline.to_csv
+        _emit(render(), output)
+
+
+@app.command()
 def sweep(
     modality: Annotated[
         SweepModalityArg, typer.Argument(help="What to grow: image, video, or audio.")
@@ -666,6 +916,10 @@ def sweep(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Show how tokens grow with image size or video/audio duration.
@@ -706,7 +960,15 @@ def sweep(
         fps=fps,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps),
+        options=_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
         trust_remote_code=trust_remote_code,
         on_point=progress,
     )
@@ -759,6 +1021,15 @@ def fit(
         str | None,
         typer.Option("--memory", help="KV-cache budget, e.g. 8GiB or 500MB."),
     ] = None,
+    gpu_memory: Annotated[
+        str | None,
+        typer.Option(
+            "--gpu-memory",
+            help="GPU memory for weights, KV cache, and activations (estimate), "
+            "e.g. 12GiB.",
+        ),
+    ] = None,
+    weights_dtype: WeightsDtypeOpt = None,
     context: Annotated[
         int | None,
         typer.Option("--context", min=1, help="Context length instead of the model's."),
@@ -800,12 +1071,18 @@ def fit(
     max_slice_nums: MaxSlicesOpt = None,
     num_frames: NumFramesOpt = None,
     video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
     kv_dtype: DtypeOpt = "bfloat16",
 ) -> None:
     """Find the most images, or seconds of video or audio, that fit.
 
-    The budget is the model's context length (or --context), or the tokens
-    whose KV cache fits in --memory, whichever is smaller, minus --reserve.
+    The budget is the model's context length (or --context), the tokens
+    whose KV cache fits in --memory, or the tokens whose weights, KV cache,
+    and activations fit in --gpu-memory, whichever is smallest, minus
+    --reserve.
     Every count is an exact analysis of a synthetic input; no media files
     are needed.
     """
@@ -817,6 +1094,7 @@ def fit(
         image_size = parse_size(size)
         frame_size = parse_size(video_size)
         memory_bytes = parse_bytes(memory) if memory else None
+        gpu_bytes = parse_bytes(gpu_memory) if gpu_memory else None
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
 
@@ -836,6 +1114,8 @@ def fit(
         modality.value,
         context=context,
         memory_bytes=memory_bytes,
+        gpu_memory_bytes=gpu_bytes,
+        weights_dtype=weights_dtype,
         reserve=reserve,
         size=image_size,
         video_size=frame_size,
@@ -843,7 +1123,15 @@ def fit(
         max_amount=max_amount,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
-        options=_options(max_slice_nums, num_frames, video_fps),
+        options=_options(
+            max_slice_nums,
+            num_frames,
+            video_fps,
+            soundtrack,
+            frame_cap,
+            min_pixels,
+            max_pixels,
+        ),
         trust_remote_code=trust_remote_code,
         on_probe=progress,
     )
@@ -861,6 +1149,104 @@ def fit(
     else:
         _emit(report.to_json(), output)
     if all(result.error for result in report.results):
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def memory(
+    model: Annotated[str, typer.Argument(help="Hugging Face model ID or path.")],
+    content: ContentArg = None,
+    system: SystemOpt = None,
+    messages_file: MessagesOpt = None,
+    new_tokens: Annotated[
+        int,
+        typer.Option("--new-tokens", min=0, help="Tokens to generate (KV cache)."),
+    ] = 0,
+    gpu: Annotated[
+        str | None,
+        typer.Option("--gpu", help="Compare with this GPU memory, e.g. 12GiB."),
+    ] = None,
+    weights_dtype: WeightsDtypeOpt = None,
+    output_format: Annotated[
+        MemoryFormat | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format. Defaults to the --output suffix, else table.",
+        ),
+    ] = None,
+    output: OutputOpt = None,
+    trust_remote_code: RemoteCodeOpt = False,
+    max_slice_nums: MaxSlicesOpt = None,
+    num_frames: NumFramesOpt = None,
+    video_fps: VideoFpsOpt = None,
+    soundtrack: SoundtrackOpt = False,
+    frame_cap: FrameCapOpt = True,
+    min_pixels: MinPixelsOpt = None,
+    max_pixels: MaxPixelsOpt = None,
+    kv_dtype: DtypeOpt = "bfloat16",
+) -> None:
+    """Estimate the GPU memory to run one prompt: weights, KV cache, and
+    activations. Looks up the checkpoint's parameter counts (no weights are
+    downloaded); the activations are an estimate measured on a few models."""
+    from mllm_tokens.analyzer import Analyzer
+    from mllm_tokens.display import render_gpu_memory
+    from mllm_tokens.fit import parse_bytes
+
+    try:
+        gpu_bytes = parse_bytes(gpu) if gpu else None
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    messages = build_messages(content, system, messages_file)
+    options = _options(
+        max_slice_nums,
+        num_frames,
+        video_fps,
+        soundtrack,
+        frame_cap,
+        min_pixels,
+        max_pixels,
+    )
+    analyzer = Analyzer.from_pretrained(
+        model,
+        trust_remote_code=trust_remote_code,
+        **({"options": options} if options else {}),
+    )
+    report = analyzer.analyze(messages, kv_cache_dtype=kv_dtype)
+    try:
+        estimate = analyzer.estimate_gpu_memory(
+            report,
+            new_tokens=new_tokens,
+            weights_dtype=weights_dtype,
+            kv_cache_dtype=kv_dtype,
+        )
+    except (OSError, ValueError) as error:
+        raise typer.BadParameter(str(error)) from None
+    fmt = output_format or (
+        MemoryFormat.json
+        if output and output.suffix.lower() == ".json"
+        else MemoryFormat.table
+    )
+    if fmt is MemoryFormat.json:
+        data = {
+            **estimate.to_dict(),
+            "gpu_bytes": gpu_bytes,
+            "requested_options": options or {},
+            "accepted_options": report.metadata.get("options", {}),
+            "warnings": report.warnings,
+        }
+        _emit(json.dumps(data, indent=2), output)
+    else:
+        console = _file_console(output) if output else Console()
+        try:
+            console.print(render_gpu_memory(estimate, gpu_bytes))
+            for warning in report.warnings:
+                console.print(f"⚠ Warning: {warning}", markup=False)
+        finally:
+            if output:
+                console.file.close()
+                typer.echo(f"Wrote {output}", err=True)
+    if gpu_bytes is not None and estimate.total_bytes > gpu_bytes:
         raise typer.Exit(code=1)
 
 
@@ -975,7 +1361,32 @@ def load_messages(path: Path) -> list[Message]:
         raise typer.BadParameter(str(error)) from None
 
 
+def _item_columns(
+    results: list[tuple[str, TokenReport | str]],
+) -> list[tuple[int, int, str]]:
+    # A soundtrack shares the video's input position. Keep both columns even
+    # when the first model ignores the soundtrack.
+    keys = {
+        (s.message_index, s.content_index, s.modality)
+        for _, report in results
+        if isinstance(report, TokenReport)
+        for s in report.segments
+    }
+    return sorted(keys, key=lambda k: (k[0], k[1], TOKEN_KINDS.index(k[2])))
+
+
+def _item_counts(
+    report: TokenReport, columns: list[tuple[int, int, str]]
+) -> list[int | None]:
+    tokens = {
+        (s.message_index, s.content_index, s.modality): s.tokens
+        for s in report.segments
+    }
+    return [tokens.get(key) for key in columns]
+
+
 def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
+    columns = _item_columns(results)
     rows = []
     for model, result in results:
         row: dict[str, Any] = {"model": model}
@@ -987,7 +1398,7 @@ def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
             row["total_tokens"] = result.total_tokens
             row |= result.tokens_by_kind()
             row["kv_cache_bytes"] = result.kv_cache_bytes
-            row["items"] = [segment.tokens for segment in result.segments]
+            row["items"] = _item_counts(result, columns)
             row["messages"] = [
                 entry.tokens
                 for entry in result.tokens_by_message()
@@ -1115,22 +1526,16 @@ def _items_table(results: list[tuple[str, TokenReport | str]]) -> Table | None:
     if not reports:
         return None
 
-    first = reports[0][1]
-    keys = [(s.message_index, s.content_index) for s in first.segments]
+    columns = _item_columns(results)
 
     table = Table(title="Tokens per input item", title_justify="left", box=None)
     table.add_column("Model")
-    for segment in first.segments:
-        table.add_column(
-            f"{segment.message_index}.{segment.content_index} {segment.modality}",
-            justify="right",
-        )
+    for message, item, modality in columns:
+        table.add_column(f"{message}.{item} {modality}", justify="right")
 
     for model, report in reports:
-        tokens = {(s.message_index, s.content_index): s.tokens for s in report.segments}
-        table.add_row(
-            model, *(f"{tokens[key]:,}" if key in tokens else "—" for key in keys)
-        )
+        counts = _item_counts(report, columns)
+        table.add_row(model, *(f"{n:,}" if n is not None else "—" for n in counts))
 
     return table
 
@@ -1194,16 +1599,28 @@ def _options(
     max_slice_nums: int | None = None,
     num_frames: int | None = None,
     video_fps: float | None = None,
+    soundtrack: bool = False,
+    frame_cap: bool = True,
+    min_pixels: int | None = None,
+    max_pixels: int | None = None,
 ) -> dict[str, Any] | None:
     """Adapter options from the CLI flags (see Analyzer.from_pretrained)."""
     if num_frames is not None and video_fps is not None:
         raise typer.BadParameter("give --num-frames or --video-fps, not both")
+    if min_pixels is not None and max_pixels is not None and min_pixels > max_pixels:
+        raise typer.BadParameter("--min-pixels must not be larger than --max-pixels")
     given = {
         "max_slice_nums": max_slice_nums,
         "num_frames": num_frames,
         "video_fps": video_fps,
+        "min_pixels": min_pixels,
+        "max_pixels": max_pixels,
     }
     options = {name: value for name, value in given.items() if value is not None}
+    if soundtrack:
+        options["soundtrack"] = True
+    if not frame_cap:
+        options["cap_pixels_per_frame"] = False
     return options or None
 
 

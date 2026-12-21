@@ -5,6 +5,7 @@ from mllm_tokens.adapters.base import (
     VIDEO_SAMPLING_OPTIONS,
     MediaModality,
     ModelAdapter,
+    _has_image,
 )
 from mllm_tokens.inputs import Message
 from mllm_tokens.report import TokenSegment
@@ -19,9 +20,39 @@ QWEN_PLACEHOLDERS = {
 class QwenAdapter(ModelAdapter, ABC):
     OPTIONS = VIDEO_SAMPLING_OPTIONS
     ASSUMPTIONS = (
-        "Images and videos are resized and sampled by the processor's default "
+        "Unless overridden, images and videos use the processor's default "
         "configuration (see media[].properties for the resulting grid).",
     )
+
+    def _image_processor_kwargs(self, messages: Any) -> dict[str, Any]:
+        """``min_pixels``/``max_pixels`` as the image processor's ``size``.
+
+        Qwen image processors resize each image to a pixel range,
+        ``size = {"shortest_edge": min, "longest_edge": max}``; a bound that is
+        not given keeps the processor's value. They go in ``images_kwargs`` so
+        the video processor, which has its own ``size``, is not changed.
+        """
+        low, high = self._image_pixels()
+        if (low is None and high is None) or not _has_image(messages):
+            return {}
+        image_processor = getattr(self.processor, "image_processor", None)
+        default = getattr(image_processor, "size", None)
+        if low is None:
+            low = _size_value(default, "shortest_edge")
+        if high is None:
+            high = _size_value(default, "longest_edge")
+        size = {"shortest_edge": low, "longest_edge": high}
+        if None in size.values():
+            raise ValueError(
+                "The image processor has no size range to change; give both "
+                "min_pixels and max_pixels."
+            )
+        if size["shortest_edge"] > size["longest_edge"]:
+            raise ValueError(
+                f"min_pixels {size['shortest_edge']:,} is larger than "
+                f"max_pixels {size['longest_edge']:,} after applying defaults."
+            )
+        return {"images_kwargs": {"size": size}}
 
     def _build_grid_segments(
         self,
@@ -98,4 +129,10 @@ class QwenAdapter(ModelAdapter, ABC):
 
 def _int_attr(owner: Any, name: str) -> int | None:
     value = getattr(owner, name, None)
+    return value if isinstance(value, int) else None
+
+
+def _size_value(size: Any, key: str) -> int | None:
+    """``size[key]`` from a dict or ``SizeDict``, or ``None``."""
+    value = size.get(key) if isinstance(size, dict) else getattr(size, key, None)
     return value if isinstance(value, int) else None

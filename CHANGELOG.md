@@ -9,6 +9,55 @@ behaviour).
 
 ### Added
 
+- `mllm-tokens live` (`mllm_tokens.live_loop.live_timeline`): JoyAI-VL-
+  Interaction's live loop, one fresh request per second as its
+  `live_adapter.py` sends them: the chunk's frames and replies, chunk
+  summaries, long-term memory blocks, the background-summary carry-over,
+  and prefix-cache reuse between requests (computed vs reused tokens).
+  Frames and template are counted with the processor; summary and reply
+  lengths are inputs (defaults: the repository's start script).
+- GPU memory estimate: weights (the checkpoint's parameter counts from the
+  Hub's safetensors metadata, no weights downloaded), KV cache, and prefill
+  activations. `mllm-tokens memory MODEL ...` (`--new-tokens`, `--gpu`,
+  `--weights-dtype`), `fit --gpu-memory 12GiB`, and
+  `Analyzer.estimate_gpu_memory`. Activations per prompt token were
+  measured per family with `scripts/frame_count_check.py` (Qwen3-VL,
+  Qwen3.5, WeMM-Video, LFM3-Omni, Gemma 4; 2B-class models, RTX 4070):
+  the estimate is within 0.16 GiB of every measured peak. Other families
+  use a fallback factor of 80, rounded up from 77.6.
+- `--min-pixels` / `--max-pixels` (`options={"max_pixels": N}`): the
+  image pixel range of the Qwen family (Qwen3-VL, Qwen3.5, Qwen4,
+  Qwen3-Omni), as the model cards' `min_pixels`/`max_pixels`. Passed as the
+  image processor's `size` in `images_kwargs`, so video frames are not
+  changed; a bound left out keeps the processor's value. The report warns
+  when images were resized with them. Other families ignore them with a
+  warning.
+- Three real-time interaction models, checked on their processors:
+  JoyAI-VL-Interaction (Qwen3-VL based), DuplexOmni (Qwen3-Omni based), and
+  Sage-Interaction (MiniCPM-o 4.5 based, remote code). They keep their base
+  model's processor, so prompts count as the base model's (same image,
+  video, and audio counts on the sample files). `stream` accepts
+  Sage-Interaction, whose duplex code is MiniCPM-o 4.5's (same timeline).
+  The `live` command simulates JoyAI's per-second requests. DuplexOmni's
+  serving stack remains outside the simulation.
+- `scripts/frame_count_check.py`: checks with model weights whether a model
+  still reads a video sampled with `num_frames` (synthetic digit videos,
+  scored by in-order recall), and that each count equals the model's real
+  input length. Results for five 2B-class models are in the model docs: more
+  frames helped the Qwen family, LFM3-Omni, and WeMM-Video on a short clip;
+  Gemma 4 did worse beyond its fixed 32 frames.
+- `--soundtrack` (`analyze`, `compare`, `conversations`, `turns`, `sweep`,
+  `fit`; `options={"soundtrack": True}` in Python) counts each video's audio
+  track too, placed as the model's processor places it: Qwen3-Omni
+  (interleaved by time), LFM3-Omni (after each frame group), WeMM-Video
+  (inside each second's frame group), and MiniCPM-o 4.5 (the model card's
+  omni chat, a piece of audio after each frame). The soundtrack is its own
+  `audio` media entry for the video (`"soundtrack": true`). Videos without an
+  audio track are counted without one, with a warning; other models ignore
+  the option with a warning. Qwen3-Omni soundtracks are decoded with PyAV, so
+  torchcodec 0.17 is not needed. `sweep video` and `fit video` give their
+  synthetic videos a tone track with the option (`make_video(...,
+  soundtrack=True)`).
 - Qwen3.5, Qwen3.6, and Qwen3.8 (`model_type` `qwen3_5` and `qwen3_5_moe`).
   They use Qwen3-VL's processor; the KV-cache estimate counts only the
   full-attention layers of their hybrid decoders (one in four), as a
@@ -51,6 +100,13 @@ behaviour).
 
 ### Fixed
 
+- Video and soundtrack columns stay aligned across models in `compare`.
+  Terminal and HTML reports preserve separate media details and overhead.
+- `fit` and `memory` show warnings for ignored options. `live` rejects queries
+  outside the simulated requests.
+- Explicit MiniCPM frame counts use complete tenths of a second even at
+  floating-point boundaries. Qwen3-Omni uses the same sampling settings in
+  analysis and the frame-count experiment.
 - `fit --memory` with sliding-window models (Gemma 4, LFM3-Omni): the
   memory limit came from the average KV bytes per token of the first,
   short prompt, which is higher than in a long one, so far less was said to
@@ -61,6 +117,17 @@ behaviour).
 
 ### Changed
 
+- Qwen3-VL, Qwen3.5, Qwen4 (and JoyAI-VL-Interaction) videos are counted
+  with the per-frame pixel cap of the reference pipeline (`qwen-vl-utils`):
+  Transformers' `cap_pixels_per_frame=True`, which its video processor
+  announces as the coming default. Clips shorter than about 16 s (at
+  1280×720) count 18% fewer tokens: 2 s is 1,440 instead of 1,760, the same
+  as `qwen-vl-utils`; longer clips are unchanged. `--no-frame-cap`
+  (`options={"cap_pixels_per_frame": False}`) keeps the uncapped count, with
+  a report warning. `qwen-vl-utils`' default total budget (about 115,000
+  tokens per video) is larger than the processor's (about 24,576), so long
+  videos still count fewer tokens here than there; this is documented, not
+  replicated.
 - The lock file (development environment) uses Transformers 5.26.0, the
   version a fresh install resolves; the dependency range is unchanged. The
   dev group adds `tiktoken` and `xgrammar` for Qwen4's processor tests. Every

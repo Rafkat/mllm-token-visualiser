@@ -101,6 +101,34 @@ def test_images_from_a_linear_guess(tmp_path) -> None:
     assert result.budget == {"context": 1000} and not result.limited
 
 
+def test_fit_retains_options_and_deduplicates_warnings(tmp_path) -> None:
+    from rich.console import Console
+
+    class Warned(FakeAnalyzer):
+        def analyze(self, messages, **options):
+            report = super().analyze(messages, **options)
+            report.metadata["options"] = {"num_frames": 4}
+            report.warnings = ("soundtrack ignored",)
+            if report.total_tokens > 100:
+                report.warnings += ("long video",)
+            return report
+
+    report = fit(
+        ["toy"],
+        "video",
+        options={"num_frames": 4, "soundtrack": True},
+        workdir=tmp_path,
+        load_analyzer=lambda model, **kwargs: Warned(model),
+    )
+    data = json.loads(report.to_json())
+    assert data["settings"]["options"]["soundtrack"] is True
+    assert data["results"][0]["accepted_options"] == {"num_frames": 4}
+    assert data["results"][0]["warnings"] == ["soundtrack ignored", "long video"]
+    console = Console(record=True, width=160)
+    report.show(console=console)
+    assert console.export_text().count("toy: soundtrack ignored") == 1
+
+
 def test_memory_budget_and_reserve(tmp_path) -> None:
     # 5,000 bytes of KV cache hold 500 tokens; 100 are kept for the answer.
     result = run("image", tmp_path, memory_bytes=5000, reserve=100)
@@ -157,11 +185,24 @@ def test_inputs_too_short_to_analyse_are_skipped(tmp_path) -> None:
     assert "too few frames" in never.error
 
 
+def test_only_first_valid_duration_fits(tmp_path) -> None:
+    class NeedsThreeSeconds(FakeAnalyzer):
+        def analyze(self, messages, **options):
+            if self.frames(messages[0].content)[0] < 6:
+                raise ValueError("too few frames")
+            return super().analyze(messages, **options)
+
+    result = run("video", tmp_path, load=NeedsThreeSeconds.load(), context=110)
+    assert (result.min_amount, result.max_amount, result.over.amount) == (3, 3, 4)
+    with pytest.raises(ValueError, match="max_amount"):
+        run("image", tmp_path, max_amount=0)
+
+
 def test_parse_bytes() -> None:
     assert parse_bytes("8GiB") == 8 * 2**30
     assert parse_bytes("1.5 GB") == 1_500_000_000
     assert parse_bytes("2048") == 2048
-    for bad in ("8 GiBs", "abc", "0"):
+    for bad in ("8 GiBs", "abc", "0", "1e999GiB"):
         with pytest.raises(ValueError, match="size"):
             parse_bytes(bad)
 
@@ -230,6 +271,26 @@ def test_frames_and_capped_inputs(tmp_path) -> None:
     assert growing.capped_from is None and growing.at_max.frames == 64
     assert audio.at_max.frames is None
     assert capped.shrinking_frames is None and growing.shrinking_frames is None
+
+
+def test_fixed_frames_with_growing_soundtrack_are_not_a_prompt_cap(tmp_path) -> None:
+    class FixedFrames(FakeAnalyzer):
+        def frames(self, media):
+            return [4]
+
+        def analyze(self, messages, **options):
+            report = super().analyze(messages, **options)
+            # Fixed 20 video positions and 30 new audio positions per second.
+            report.tokens_by_kind = lambda: {
+                "video": 20,
+                "audio": report.total_tokens - 40,
+                "image": 0,
+            }
+            return report
+
+    result = run("video", tmp_path, load=FixedFrames.load(), max_amount=8)
+    assert result.at_max.frames == 4 and result.at_max.total_tokens == 260
+    assert result.capped_from is None
 
 
 def test_frames_that_shrink(tmp_path) -> None:

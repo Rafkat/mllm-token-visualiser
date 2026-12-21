@@ -38,6 +38,9 @@ CASES = [
     ("nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8", True, [IMAGE, AUDIO]),
     ("LiquidAI/LFM3-Omni-2B", True, [IMAGE, AUDIO, VIDEO]),
     ("tencent/WeMM-Video-2B", True, [IMAGE, AUDIO, VIDEO]),
+    ("jdopensource/JoyAI-VL-Interaction", False, [IMAGE, VIDEO]),
+    ("MuyeHuang/DuplexOmni", False, [IMAGE, AUDIO, VIDEO]),
+    ("internlm/Sage-Interaction", True, [IMAGE, AUDIO, VIDEO]),
 ]
 
 
@@ -349,6 +352,59 @@ def test_gemma4_turns_cache_reuse(model_id, breaks, dropped) -> None:
     assert growth.final.total_tokens == (3_186 if not breaks else 3_190)
 
 
+@pytest.mark.parametrize(
+    ("model_id", "base_id", "remote_code", "media"),
+    [
+        (
+            "jdopensource/JoyAI-VL-Interaction",
+            "Qwen/Qwen3-VL-8B-Instruct",
+            False,
+            [IMAGE, VIDEO],
+        ),
+        (
+            "MuyeHuang/DuplexOmni",
+            "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+            False,
+            [IMAGE, AUDIO, VIDEO],
+        ),
+        (
+            "internlm/Sage-Interaction",
+            "openbmb/MiniCPM-o-4_5",
+            True,
+            [IMAGE, AUDIO, VIDEO],
+        ),
+    ],
+)
+def test_interaction_models_count_media_as_their_base(
+    model_id, base_id, remote_code, media
+) -> None:
+    if remote_code and os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+
+    def media_tokens(model):
+        analyzer = Analyzer.from_pretrained(model, trust_remote_code=remote_code)
+        report = analyzer.analyze([Message.user(*media, Text("Describe."))])
+        return [(detail.modality, detail.tokens) for detail in report.media]
+
+    assert media_tokens(model_id) == media_tokens(base_id)
+
+
+def test_sage_interaction_duplex_stream_matches_minicpmo() -> None:
+    if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+    from mllm_tokens.streaming import duplex_timeline
+
+    def units(model):
+        timeline = duplex_timeline(
+            model, seconds=30, speak=[(10, 20)], trust_remote_code=True
+        )
+        return [(unit.unit_tokens, unit.cache_tokens) for unit in timeline.units]
+
+    sage = units("internlm/Sage-Interaction")
+    assert sage == units("openbmb/MiniCPM-o-4_5")
+    assert sage[1][0] == 79 and sage[15][0] == 98
+
+
 def test_minicpmo45_duplex_stream_units() -> None:
     if os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
         pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
@@ -412,3 +468,189 @@ def test_video_sampling_options(model_id, remote_code) -> None:
         # round to an even count, up (Qwen3-VL: 26) or down (Qwen3-Omni,
         # WeMM-Video: 24).
         assert frames(video_fps=1)[0] in (24, 25, 26)
+
+
+@pytest.mark.parametrize("model_id", ["Qwen/Qwen3-VL-8B-Instruct", "Qwen/Qwen3.5-9B"])
+def test_qwen_frame_cap_matches_qwen_vl_utils(model_id, tmp_path) -> None:
+    from mllm_tokens.sweep import make_video
+
+    path = tmp_path / "short.mp4"
+    make_video(path, 2, 1280, 720, 4)
+    messages = [Message.user(Video(path), Text("Describe."))]
+
+    def video_tokens(**options):
+        report = Analyzer.from_pretrained(model_id, options=options).analyze(messages)
+        (detail,) = report.media
+        return report.video_tokens, detail.properties["frame_groups"], report.warnings
+
+    # 4 frames at 2 fps, 2 groups. qwen-vl-utils resizes each frame to
+    # 1152x640 (720 tokens a group; measured for Qwen3-VL-8B); uncapped, the
+    # processor keeps them at 1280x704 (880).
+    assert video_tokens() == (1_440, 2, ())
+    tokens, groups, warnings = video_tokens(cap_pixels_per_frame=False)
+    assert (tokens, groups) == (1_760, 2)
+    assert "cap_pixels_per_frame is off" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "Qwen/Qwen3-VL-8B-Instruct",
+        "Qwen/Qwen3.5-9B",
+        "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    ],
+)
+def test_image_pixel_bounds_change_images_only(model_id) -> None:
+    messages = [Message.user(IMAGE, VIDEO, Text("Describe."))]
+
+    def counts(**options):
+        analyzer = Analyzer.from_pretrained(model_id, options=options)
+        report = analyzer.analyze(messages)
+        assert sum(span.tokens for span in report.spans) == report.total_tokens
+        image_processor = analyzer._adapter.processor.image_processor
+        factor = image_processor.patch_size * image_processor.merge_size
+        return report.image_tokens, report.video_tokens, factor, report.warnings
+
+    image, video, factor, _ = counts()
+    small, small_video, _, warnings = counts(max_pixels=100_000)
+    large, large_video, _, _ = counts(min_pixels=4_000_000)
+
+    assert small * factor**2 <= 100_000 < image * factor**2
+    assert large * factor**2 >= 4_000_000 > image * factor**2
+    # images_kwargs leaves the video processor's own size alone
+    assert small_video == large_video == video
+    assert any("max_pixels=100,000" in warning for warning in warnings)
+
+
+SOUNDTRACK_MODELS = [
+    ("Qwen/Qwen3-Omni-30B-A3B-Instruct", False),
+    ("openbmb/MiniCPM-o-4_5", True),
+    ("LiquidAI/LFM3-Omni-2B", True),
+    ("tencent/WeMM-Video-2B", True),
+]
+
+
+@pytest.mark.parametrize(("model_id", "remote_code"), SOUNDTRACK_MODELS)
+def test_soundtrack_option(model_id, remote_code, tmp_path) -> None:
+    if remote_code and os.environ.get("MLLM_TOKENS_TRUST_REMOTE_CODE") != "1":
+        pytest.skip("set MLLM_TOKENS_TRUST_REMOTE_CODE=1 for remote-code processors")
+    from mllm_tokens.sweep import make_video
+
+    path = tmp_path / "sound.mp4"
+    make_video(path, 6, 320, 240, 8, soundtrack=True)
+    messages = [Message.user(AUDIO, Video(path), Text("Describe."))]
+
+    plain = Analyzer.from_pretrained(model_id, trust_remote_code=remote_code)
+    sound = Analyzer.from_pretrained(
+        model_id, trust_remote_code=remote_code, options={"soundtrack": True}
+    )
+    without, report = plain.analyze(messages), sound.analyze(messages)
+
+    assert report.warnings == ()
+    assert sum(span.tokens for span in report.spans) == report.total_tokens
+    assert sum(s.tokens for s in report.spans if s.kind == "audio") == (
+        report.audio_tokens
+    )
+    assert report.video_tokens == without.video_tokens
+    standalone, video, soundtrack = report.media
+    assert (standalone.modality, video.modality, soundtrack.modality) == (
+        "audio",
+        "video",
+        "audio",
+    )
+    assert standalone.tokens == without.audio_tokens
+    assert soundtrack.properties["soundtrack"] is True
+    assert soundtrack.placeholder_groups > 1  # interleaved with the frames
+    if model_id.startswith("tencent/WeMM"):
+        # Whisper pads each clip to a 30 s window: 300 tokens, as standalone
+        assert soundtrack.tokens == 300
+    else:
+        # about 10-13 audio tokens per second of soundtrack
+        assert 6 * 9 <= soundtrack.tokens <= 6 * 14
+    assert report.total_tokens > without.total_tokens + soundtrack.tokens - 1
+
+
+@pytest.mark.parametrize(
+    ("cap", "seconds", "per_frame", "total", "next_total"),
+    [(True, 9, 360, 6563, 7291), (False, 8, 440, 7115, 8003)],
+)
+def test_qwen_fit_video_budget(cap, seconds, per_frame, total, next_total):
+    from mllm_tokens.fit import fit
+
+    (result,) = fit(
+        ["Qwen/Qwen3-VL-8B-Instruct"],
+        "video",
+        memory_bytes=2**30,
+        options=None if cap else {"cap_pixels_per_frame": False},
+        max_amount=10,
+    ).results
+    assert result.error is None
+    assert result.budget_tokens == 2**30 // 147456
+    assert result.max_amount == seconds
+    assert result.at_max.frames == 2 * seconds
+    assert result.at_max.tokens_per_frame == per_frame
+    assert result.at_max.total_tokens == total
+    assert result.at_max.kv_cache_bytes == total * 147456
+    assert result.over.amount == seconds + 1
+    assert result.over.total_tokens == next_total
+
+
+def test_omni_frame_experiment_matches_analyzer(tmp_path) -> None:
+    from mllm_tokens.sweep import make_video
+
+    path = tmp_path / "frames.mp4"
+    make_video(path, 6, 320, 240, 8)
+    messages = [Message.user(Video(path), Text("Describe."))]
+    for options, expected in (({}, 12), ({"num_frames": 8}, 8)):
+        analyzer = Analyzer.from_pretrained(
+            "Qwen/Qwen3-Omni-30B-A3B-Instruct", options=options
+        )
+        report = analyzer.analyze(messages)
+        assert report.media[0].properties["frames_sampled"] == expected
+        # Reproduce the input construction in scripts/frame_count_check.py.
+        adapter = analyzer._adapter
+        normalized = adapter._normalize_messages(messages)
+        inputs = adapter.processor.apply_chat_template(
+            normalized,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_dict=True,
+            return_tensors="pt",
+            **adapter._video_template_kwargs(normalized),
+        )
+        assert report.token_ids == tuple(inputs["input_ids"][0].tolist())
+
+
+def test_mixed_soundtracks_and_standalone_audio(tmp_path) -> None:
+    from mllm_tokens.sweep import make_video
+
+    silent, sound = tmp_path / "silent.mp4", tmp_path / "sound.mp4"
+    make_video(silent, 3, 320, 240, 8)
+    make_video(sound, 6, 320, 240, 8, soundtrack=True)
+    analyzer = Analyzer.from_pretrained(
+        "Qwen/Qwen3-Omni-30B-A3B-Instruct", options={"soundtrack": True}
+    )
+    report = analyzer.analyze(
+        [Message.user(Video(silent), Video(sound), AUDIO, Video(sound), Text("Hi"))]
+    )
+    audio = [d for d in report.media if d.modality == "audio"]
+    assert [(d.content_index, d.tokens) for d in audio] == [(1, 79), (2, 325), (3, 79)]
+    assert sum(d.tokens for d in audio) == report.audio_tokens
+    assert len(report.warnings) == 1 and "silent.mp4" in report.warnings[0]
+
+
+def test_joyai_live_loop_counts_with_its_processor() -> None:
+    from mllm_tokens.live_loop import live_timeline
+
+    timeline = live_timeline("jdopensource/JoyAI-VL-Interaction", seconds=300)
+    # 1280x720 frames are sent at 682x384: 21 x 12 tokens of 32 px.
+    assert timeline.frame_tokens == 252
+    first, second = timeline.requests[:2]
+    assert first.prompt_tokens > timeline.system_tokens + 252
+    # One more second: the reply, the frame, and its time marker.
+    assert 252 < second.prompt_tokens - first.prompt_tokens < 252 + 30
+    assert second.cached_tokens >= first.prompt_tokens - 16
+    # The first summary enters at 100 s, with 9 frames carried over.
+    assert timeline.requests[100].event == "summary"
+    assert timeline.requests[100].frames == 10
+    assert 0.9 < timeline.cache_hit_rate < 1

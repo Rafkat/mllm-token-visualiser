@@ -6,7 +6,7 @@ import typer
 from test_display import make_report
 from typer.testing import CliRunner
 
-from mllm_tokens import Audio, Image, Message, Text, Video, analyzer
+from mllm_tokens import Audio, Image, Message, Text, TokenSegment, Video, analyzer
 from mllm_tokens.cli import app, build_messages, comparison_rows, parse_content
 
 ASSETS = Path(__file__).resolve().parents[1] / "examples" / "assets"
@@ -214,6 +214,31 @@ def test_comparison_rows_shape() -> None:
 
     assert rows[0]["total_tokens"] == 16 and rows[0]["error"] is None
     assert rows[1]["total_tokens"] is None and rows[1]["error"] == "boom"
+
+
+@pytest.mark.parametrize("first", ["silent", "omni"])
+def test_compare_soundtrack_columns_follow_modality(monkeypatch, first) -> None:
+    def analyze(self, messages, **_):
+        segments = [TokenSegment(0, 0, "user", "video", 720)]
+        if self.model_id == "omni":
+            segments.append(TokenSegment(0, 0, "user", "audio", 79))
+        segments.append(TokenSegment(0, 1, "user", "text", 2))
+        return make_report(segments=tuple(segments))
+
+    monkeypatch.setattr(FakeAnalyzer, "analyze", analyze)
+    second = "silent" if first == "omni" else "omni"
+    result = runner.invoke(app, ["compare", "Hi", "-m", first, "-m", second])
+    assert result.exit_code == 0, result.output
+    table = result.output.split("Tokens per input item")[1]
+    lines = [" ".join(line.split()) for line in table.splitlines()]
+    assert "Model 0.0 video 0.0 audio 0.1 text" in lines
+    assert "silent 720 — 2" in lines
+    assert "omni 720 79 2" in lines
+    result = runner.invoke(
+        app, ["compare", "Hi", "-m", first, "-m", second, "-f", "json"]
+    )
+    items = {row["model"]: row["items"] for row in json.loads(result.output)}
+    assert items == {"silent": [720, None, 2], "omni": [720, 79, 2]}
 
 
 def test_compare_shows_warning_counts_when_present(monkeypatch) -> None:

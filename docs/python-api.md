@@ -54,10 +54,11 @@ from mllm_tokens import (
 
 | Call | Does |
 |---|---|
-| `Analyzer.from_pretrained(model_id, trust_remote_code=False, options=None)` | Loads the config and processor (no weights) and picks the adapter. `options` sets processing options such as `{"max_slice_nums": 4}` (MiniCPM-o), `{"num_frames": 64}`, or `{"video_fps": 1}`; one a model does not use is ignored with a report warning. |
+| `Analyzer.from_pretrained(model_id, trust_remote_code=False, options=None)` | Loads the config and processor (no weights) and picks the adapter. `options` sets processing options such as `{"max_slice_nums": 4}` (MiniCPM-o), `{"num_frames": 64}`, `{"video_fps": 1}`, or `{"soundtrack": True}`, or `{"cap_pixels_per_frame": False}` (Qwen3-VL family), or `{"max_pixels": N}` / `{"min_pixels": N}` (Qwen image resolution); one a model does not use is ignored with a report warning. |
 | `analyzer.analyze(messages, add_generation_prompt=True, kv_cache_dtype="bfloat16")` | Returns a `TokenReport` ([Analysing a prompt](analyze.md)). |
 | `analyzer.analyze_prompt(text, images=..., videos=..., audios=...)` | The same for one user message. |
 | `analyzer.kv_cache_bytes(tokens, dtype="bfloat16")` | The KV-cache estimate for any context length ([KV-cache estimation](kv-cache.md)). |
+| `analyzer.estimate_gpu_memory(prompt, new_tokens=0, weights_dtype=None, kv_cache_dtype="bfloat16")` | Weights + KV cache + activations, a `GpuMemoryEstimate` with `total_bytes` ([Total GPU memory](kv-cache.md#total-gpu-memory-memory-fit---gpu-memory)); looks up the checkpoint's parameter counts, no weights downloaded. |
 
 Each command has a module with the same function and result:
 
@@ -67,6 +68,8 @@ Each command has a module with the same function and result:
 | `mllm_tokens.sweep` | `sweep` | `SweepResult` | [Token growth](sweep.md) |
 | `mllm_tokens.fit` | `fit` | `FitReport` | [What fits](fit.md) |
 | `mllm_tokens.turns` | `analyze_turns` | `TurnGrowth` | [Turn-by-turn growth](turns.md) |
+| `mllm_tokens` | `estimate_gpu_memory` | `GpuMemoryEstimate` | [Total GPU memory](kv-cache.md#total-gpu-memory-memory-fit---gpu-memory) |
+| `mllm_tokens.live_loop` | `live_timeline` | `LiveTimeline` | [Live requests](streaming.md#joyai-vl-interactions-request-loop-live) |
 | `mllm_tokens.streaming` | `duplex_timeline` | `StreamTimeline` | [Streaming](streaming.md) |
 
 The distribution and import names intentionally differ:

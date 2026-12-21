@@ -218,6 +218,19 @@ def test_frame_times_cap_long_videos_at_max_frames() -> None:
     assert times == sorted(times)
 
 
+def test_explicit_frame_grid_at_tenth_second_boundaries(tmp_path) -> None:
+    from mllm_tokens.sweep import make_video
+
+    assert video_frame_times(0.3, num_frames=3) == [0.0, 0.1, 0.2]
+    assert video_frame_times(0.299, num_frames=3) == [0.0, 0.1]
+    assert video_frame_times(0.301, num_frames=3) == [0.0, 0.1, 0.2]
+    assert video_frame_times(0.3) == [0.0]
+    path = tmp_path / "short.mp4"
+    make_video(path, 0.3, 64, 48, 10)
+    frames, times = MiniCPMo45Adapter.load_video_frames(path, num_frames=3)
+    assert len(frames) == 3 and times == [0.0, 0.1, 0.2]
+
+
 def test_uniform_sample_matches_numpy_linspace_indices() -> None:
     values = list(range(10))
 

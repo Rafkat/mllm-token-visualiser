@@ -64,7 +64,7 @@ def _payload(report: TokenReport, *, embed_media: bool, max_spans: int) -> dict:
     kv_by_kind = report.kv_cache_bytes_by_kind() or {}
     total = report.total_tokens or 1
 
-    media = {(m.message_index, m.content_index): m for m in report.media}
+    media = {(m.message_index, m.content_index, m.modality): m for m in report.media}
     previews: dict[tuple[int, int], str] = {}
     for span in report.spans:
         if span.kind == "text" and span.message_index is not None:
@@ -74,7 +74,7 @@ def _payload(report: TokenReport, *, embed_media: bool, max_spans: int) -> dict:
     items = []
     for segment in report.segments:
         key = (segment.message_index, segment.content_index)
-        detail = media.get(key)
+        detail = media.get((*key, segment.modality))
         item: dict[str, Any] = {
             "message": segment.message_index,
             "content": segment.content_index,

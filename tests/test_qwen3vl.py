@@ -75,7 +75,10 @@ def test_qwen3vl_report_has_spans_media_details_and_metadata() -> None:
         video_token_id=8,
         image_processor=SimpleNamespace(merge_size=2, patch_size=16),
         video_processor=SimpleNamespace(
-            merge_size=2, patch_size=16, temporal_patch_size=2
+            merge_size=2,
+            patch_size=16,
+            temporal_patch_size=2,
+            cap_pixels_per_frame=None,
         ),
         apply_chat_template=Mock(
             return_value={

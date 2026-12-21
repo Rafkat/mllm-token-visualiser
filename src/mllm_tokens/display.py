@@ -172,13 +172,13 @@ def _items_table(report: TokenReport) -> Table:
     table.add_column("Share", justify="right")
     table.add_column("Details", overflow="fold")
 
-    media = {(m.message_index, m.content_index): m for m in report.media}
+    media = {(m.message_index, m.content_index, m.modality): m for m in report.media}
     text_previews = _text_previews(report.spans)
     total = report.total_tokens or 1
 
     for segment in report.segments:
         key = (segment.message_index, segment.content_index)
-        detail = media.get(key)
+        detail = media.get((*key, segment.modality))
 
         if detail is not None:
             details = describe_media(detail)
@@ -1120,6 +1120,141 @@ def print_stream(
     console.print(render_stream(timeline, **options))
 
 
+def render_live(timeline: Any) -> RenderableType:
+    """Summary and per-chunk table of a ``LiveTimeline`` (JoyAI live loop)."""
+    requests = timeline.requests
+    settings = timeline.settings
+    width, height = settings["sent_frame_size"]
+    lines = [
+        f"{len(requests):,} requests, one per second; each frame sent at "
+        f"{width}×{height} = {timeline.frame_tokens:,} image tokens; system "
+        f"prompt {timeline.system_tokens:,} tokens.",
+    ]
+    if requests:
+        peak = max(requests, key=lambda r: r.prompt_tokens)
+        lines.append(
+            f"Longest request: {peak.prompt_tokens:,} tokens at {peak.index:,} s "
+            f"({peak.frames:,} frames, {peak.memory_tokens:,} memory tokens). "
+            f"Peak KV cache including replies: "
+            f"{format_bytes(timeline.peak_kv_cache_bytes)}."
+        )
+        rate = timeline.cache_hit_rate or 0
+        lines.append(
+            f"Prompt tokens over all requests: {timeline.prompt_tokens:,}; "
+            f"computed with prefix caching: {timeline.new_tokens:,} "
+            f"({rate:.0%} reused)."
+        )
+    over = timeline.first_over_context()
+    if over is not None:
+        lines.append(
+            f"⚠ Passes the {timeline.max_position_embeddings:,}-token context "
+            f"at {over.index:,} s."
+        )
+
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    for column in ("Chunk", "Seconds", "Frames", "Memory", "First", "Last"):
+        table.add_column(column, justify="right")
+    table.add_column("Computed", justify="right")
+    table.add_column("Events")
+    chunks: dict[int, list[Any]] = {}
+    for request in requests:
+        chunks.setdefault(request.chunk, []).append(request)
+    for index, group in chunks.items():
+        events = sorted({r.event for r in group if r.event and r.event != "chunk"})
+        memory = sorted({r.memory_tokens for r in group})
+        table.add_row(
+            str(index),
+            f"{group[0].index:,}–{group[-1].index + 1:,}",
+            f"{group[0].frames}–{group[-1].frames}",
+            (
+                "–".join(f"{m:,}" for m in memory)
+                if len(memory) < 3
+                else f"≤{memory[-1]:,}"
+            ),
+            f"{group[0].prompt_tokens:,}",
+            f"{group[-1].prompt_tokens:,}",
+            f"{sum(r.new_tokens for r in group):,}",
+            ", ".join(events),
+        )
+    return Group(
+        Rule(
+            Text(f"Live request loop: {timeline.model_id}", style="bold"),
+            align="left",
+        ),
+        *(Text(line) for line in lines),
+        table,
+        Text(
+            "First/Last: prompt tokens of the chunk's first and last request. "
+            "Computed: prompt tokens not in the prefix cache, summed over the "
+            "chunk. Memory: summary and long-term memory tokens, at the given "
+            f"lengths ({settings['summary_tokens']:,} per summary, "
+            f"{settings['memory_tokens']:,} per memory block).",
+            style="dim",
+        ),
+    )
+
+
+def print_live(timeline: Any, *, console: Console | None = None) -> None:
+    """Print a ``LiveTimeline``."""
+    console = console or Console()
+    console.print(render_live(timeline))
+
+
+def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> RenderableType:
+    """Table of a ``GpuMemoryEstimate``: weights, KV cache, activations."""
+    table = Table(box=None, padding=(0, 2), show_edge=False)
+    table.add_column("Part")
+    table.add_column("Memory", justify="right")
+    table.add_column("How", overflow="fold")
+    weights = "checkpoint parameter counts"
+    if estimate.weights_dtype:
+        weights += f", floating point at {estimate.weights_dtype}"
+    tokens = estimate.prompt_tokens + estimate.new_tokens
+    calibrated = "measured" if estimate.activation_calibrated else "not measured"
+    rows = (
+        ("Weights", estimate.weights_bytes, weights),
+        ("KV cache", estimate.kv_cache_bytes, f"{tokens:,} positions"),
+        (
+            "Activations",
+            estimate.activation_bytes,
+            f"{estimate.prompt_tokens:,} prompt tokens × "
+            f"{estimate.activation_vectors_per_token:g} hidden-size vectors "
+            f"({calibrated} for this family)",
+        ),
+    )
+    for name, value, how in rows:
+        table.add_row(name, format_bytes(value), how)
+    table.add_row(Text("Total", style="bold"), format_bytes(estimate.total_bytes), "")
+    parts: list[RenderableType] = [
+        Rule(Text(f"GPU memory: {estimate.model_id}", style="bold"), align="left"),
+        table,
+    ]
+    if gpu_bytes is not None:
+        left = gpu_bytes - estimate.total_bytes
+        if left >= 0:
+            parts.append(
+                Text(f"✓ Fits in {format_bytes(gpu_bytes)}: {format_bytes(left)} left.")
+            )
+        else:
+            parts.append(
+                Text(
+                    f"✗ Over {format_bytes(gpu_bytes)} by {format_bytes(-left)}.",
+                    style="bold",
+                )
+            )
+    parts.append(
+        Text(
+            "An estimate: the weights are the whole checkpoint (parts a run "
+            "does not load, such as a speech decoder, are included); the "
+            "activations are the prefill peak, measured on 2B-class models "
+            "with video prompts (bfloat16, batch 1, SDPA); the CUDA context "
+            "and cached allocator memory add a few hundred MiB.",
+            style="dim",
+        )
+    )
+    return Group(*parts)
+
+
 def render_fit(report: Any) -> RenderableType:
     """Table of a ``FitReport``: the largest input per model."""
     unit = {"image": "images", "video": "s", "audio": "s"}[report.modality]
@@ -1150,6 +1285,8 @@ def render_fit(report: Any) -> RenderableType:
             table.add_row(result.model_id, "—", "error", *[""] * (5 if video else 3))
             notes.append(Text(f"✗ Error: {result.model_id}: {result.error}"))
             continue
+        for warning in result.warnings:
+            notes.append(Text(f"⚠ {result.model_id}: {warning}"))
         binding = min(result.budget, key=result.budget.__getitem__)
         budget = f"{result.budget_tokens:,} ({binding}"
         if result.reserve_tokens:
@@ -1217,6 +1354,17 @@ def render_fit(report: Any) -> RenderableType:
                     "the whole video."
                 )
             )
+        if result.weights_bytes is not None:
+            calibrated = "" if result.activation_calibrated else ", not measured"
+            notes.append(
+                Text(
+                    f"ⓘ {result.model_id}: GPU budget after "
+                    f"{format_bytes(result.weights_bytes)} of weights; "
+                    f"activations {format_bytes(result.activation_bytes_per_token)} "
+                    f"per prompt token (estimate{calibrated}).",
+                    style="dim",
+                )
+            )
         if result.max_amount == 0 and result.probes:
             first = result.probes[0]
             notes.append(
@@ -1231,8 +1379,10 @@ def render_fit(report: Any) -> RenderableType:
         table,
         *notes,
         Text(
-            "Budget: the smallest of the model's context, --context, and the "
-            "tokens whose KV cache fits in --memory (named in brackets), minus "
+            "Budget: the smallest of the context (overridden by --context), the "
+            "tokens whose KV cache fits in --memory, and the tokens whose "
+            "weights, KV cache, and activations fit in --gpu-memory (named in "
+            "brackets), minus "
             "--reserve; the JSON output has each limit. Tokens and "
             "KV cache are for the whole prompt at the largest input that fits; "
             "'+' means the search limit (--max) still fits. Each count is an "
@@ -1242,6 +1392,13 @@ def render_fit(report: Any) -> RenderableType:
                 f"({_sampling(settings)}), and the seconds between them; "
                 "Tokens/frame: video tokens per sampled frame."
                 if video
+                else ""
+            )
+            + (
+                " --soundtrack: each video has a quiet tone as its audio track, "
+                "counted in Tokens on supported models (Tokens/frame counts "
+                "video tokens only)."
+                if video and (settings.get("options") or {}).get("soundtrack")
                 else ""
             ),
             style="dim",

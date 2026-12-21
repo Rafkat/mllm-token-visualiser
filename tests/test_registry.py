@@ -15,6 +15,9 @@ from mllm_tokens.registry import get_adapter_class, resolve_adapter_class
     ("model_id", "expected"),
     [
         ("Qwen/Qwen3-VL-8B-Instruct", Qwen3VLAdapter),
+        ("jdopensource/JoyAI-VL-Interaction", Qwen3VLAdapter),
+        ("MuyeHuang/DuplexOmni", Qwen3OmniAdapter),
+        ("internlm/Sage-Interaction", MiniCPMo45Adapter),
         ("Qwen/qwen3-vl-4b-thinking", Qwen3VLAdapter),
         ("Qwen/Qwen3.5-9B", Qwen3_5Adapter),
         ("Qwen/Qwen3.6-35B-A3B", Qwen3_5Adapter),

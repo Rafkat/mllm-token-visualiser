@@ -3,9 +3,11 @@ import re
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 from test_display import make_report
 
-from mllm_tokens import MediaDetail, TokenSpan
+from mllm_tokens import MediaDetail, TokenSegment, TokenSpan
+from mllm_tokens.display import render_report
 from mllm_tokens.html_report import render_html
 
 ASSETS = Path(__file__).resolve().parents[1] / "examples" / "assets"
@@ -64,6 +66,38 @@ def test_full_report_json_is_embedded_for_download() -> None:
     embedded = script_json(render_html(report), "report-json")
 
     assert embedded == json.loads(report.to_json())
+
+
+def test_soundtrack_does_not_replace_video_details() -> None:
+    video = MediaDetail(
+        0, 0, "user", "video", "clip.mp4", 8, 3, properties={"frames_sampled": 4}
+    )
+    audio = MediaDetail(
+        0, 0, "user", "audio", "clip.mp4", 4, properties={"soundtrack": True}
+    )
+    report = make_report(
+        media=(video, audio),
+        segments=(
+            TokenSegment(0, 0, "user", "video", 8),
+            TokenSegment(0, 0, "user", "audio", 4),
+        ),
+        video_tokens=8,
+        audio_tokens=4,
+        image_tokens=0,
+        text_tokens=0,
+        spans=(),
+    )
+    items = script_json(render_html(report), "report-payload")["items"]
+    assert [item["properties"] for item in items] == [
+        video.properties,
+        audio.properties,
+    ]
+    assert [item["overhead"] for item in items] == [3, 0]
+    console = Console(record=True, width=160, color_system=None)
+    console.print(render_report(report))
+    output = console.export_text()
+    assert output.count("4 frames, +3 overhead") == 1
+    assert output.count("clip.mp4") == 1
 
 
 def test_untrusted_text_cannot_close_the_script_tag() -> None:
