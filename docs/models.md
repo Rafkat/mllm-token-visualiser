@@ -187,6 +187,8 @@ Checked on the real processors with the 25 s sample video plus an audio track (t
 
 For a video with a soundtrack, the video entry owns shared template overhead. Its audio entry counts audio placeholders separately.
 
+For Qwen3-Omni and DuplexOmni, the processor pads the audio clips in a prompt together. The active feature mask for a short clip can change when a longer clip is present. For example, a 3 s synthetic soundtrack used 39 audio positions alone and 40 alongside a 6 s track. Analyse the complete prompt when budgeting for multiple clips.
+
 Qwen3-Omni's processor decodes a soundtrack with torchcodec 0.17 or later; the adapter decodes it with PyAV and hands the samples to the processor instead, which gives the same count without torchcodec. `fit video` and `sweep video` with `--soundtrack` give their synthetic videos a quiet tone as audio track.
 
 In Python (the first lines write a 6 s test video with a 440 Hz tone as its audio track):

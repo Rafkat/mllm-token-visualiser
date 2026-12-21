@@ -1369,11 +1369,20 @@ def render_fit(report: Any) -> RenderableType:
             first = result.probes[0]
             notes.append(
                 Text(
-                    f"⚠ {result.model_id}: one already needs "
+                    f"⚠ {result.model_id}: {first.amount:,} {unit} already needs "
                     f"{first.total_tokens:,} tokens."
                 )
             )
 
+    if settings.get("exhaustive"):
+        notes.append(Text("Exhaustive search checks each amount through --max."))
+    elif video:
+        notes.append(
+            Text(
+                "Fast search assumes token counts never decrease. Pixel rounding "
+                "can hide later fits. Use --exhaustive with a small --max to check."
+            )
+        )
     return Group(
         Rule(Text(f"What fits: {what}", style="bold"), align="left"),
         table,
