@@ -1055,6 +1055,13 @@ def fit(
             help="Search limit: images, or seconds (default 1024 images, 3600 s).",
         ),
     ] = None,
+    exhaustive: Annotated[
+        bool,
+        typer.Option(
+            "--exhaustive",
+            help="Check every amount through --max, including after a budget miss.",
+        ),
+    ] = False,
     prompt: Annotated[
         str, typer.Option("--prompt", help="Text sent after the media.")
     ] = "Describe this.",
@@ -1098,6 +1105,8 @@ def fit(
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
 
+    if exhaustive and max_amount is None:
+        raise typer.BadParameter("--exhaustive requires an explicit --max")
     unit = "images" if modality.value == "image" else "s"
 
     def progress(model_id, probe) -> None:
@@ -1121,6 +1130,7 @@ def fit(
         video_size=frame_size,
         fps=fps,
         max_amount=max_amount,
+        exhaustive=exhaustive,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
         options=_options(

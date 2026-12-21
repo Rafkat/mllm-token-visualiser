@@ -9,6 +9,10 @@ behaviour).
 
 ### Added
 
+- `fit --exhaustive --max N` (Python `exhaustive=True, max_amount=N`) checks
+  every amount through the limit. This catches longer videos that fit again
+  after the processor reduces frame resolution. The default fast search
+  can miss these durations.
 - `mllm-tokens live` (`mllm_tokens.live_loop.live_timeline`): JoyAI-VL-
   Interaction's live loop, one fresh request per second as its
   `live_adapter.py` sends them: the chunk's frames and replies, chunk
@@ -100,6 +104,8 @@ behaviour).
 
 ### Fixed
 
+- Python `fit` rejects invalid context and search limits before analysis.
+  Previously a zero context silently selected the model default.
 - Video and soundtrack columns stay aligned across models in `compare`.
   Terminal and HTML reports preserve separate media details and overhead.
 - `fit` and `memory` show warnings for ignored options. `live` rejects queries

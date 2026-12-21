@@ -10,13 +10,15 @@ activations fit in ``gpu_memory_bytes`` (see ``mllm_tokens.gpu_memory``),
 whichever is smallest, minus ``reserve`` tokens kept for the answer.
 
 Each probe is an exact analysis of a synthetic input (see ``sweep``). The
-search assumes the prompt does not shrink as the input grows. Images grow
+default search assumes the prompt does not shrink as the input grows. Images grow
 linearly, so a guess from one and two images is checked at the guess and
 one more image. For video and audio, the duration doubles from 1 s until the
 prompt no longer fits, then a bisection finds the longest whole second that
 fits. If even ``max_amount`` fits (some models cap the frames or audio they
 sample), the result says so. For video, each probe records the frames the
 processor sampled, which shows how sparsely a long video is seen.
+For processors whose counts can decrease, ``exhaustive=True`` checks every
+amount through an explicit ``max_amount``.
 """
 
 import json
@@ -85,7 +87,7 @@ class FitResult:
 
     ``max_amount`` is the most images or whole seconds that fit, or ``0``
     when not even one does. ``at_max`` is the probe at ``max_amount`` and
-    ``over`` the smallest probe that does not fit; ``over`` is ``None`` when
+    ``over`` the first failing probe above it; ``over`` is ``None`` when
     ``max_amount`` reached the search limit (``limited``). ``min_amount`` is
     the smallest input the processor could analyse; ``shorter_error`` is why a
     shorter one failed (Gemma 4, for example, needs at least 32 video frames).
@@ -206,6 +208,7 @@ def fit(
     video_size: tuple[int, int] = DEFAULT_VIDEO_SIZE,
     fps: int = DEFAULT_FIT_FPS,
     max_amount: int | None = None,
+    exhaustive: bool = False,
     prompt: str = "Describe this.",
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
@@ -223,9 +226,14 @@ def fit(
         raise ValueError("give at least one model")
     if reserve < 0:
         raise ValueError("reserve must not be negative")
+    if exhaustive and max_amount is None:
+        raise ValueError("exhaustive search requires an explicit max_amount")
     limit = DEFAULT_MAX[modality] if max_amount is None else max_amount
-    if limit < 1:
-        raise ValueError("max_amount must be at least 1")
+    for name, value in (("context", context), ("max_amount", limit)):
+        if value is not None and (
+            not isinstance(value, int) or isinstance(value, bool) or value < 1
+        ):
+            raise ValueError(f"{name} must be a positive integer")
     if load_analyzer is None:
         from mllm_tokens.analyzer import Analyzer
 
@@ -238,6 +246,7 @@ def fit(
         "weights_dtype": weights_dtype,
         "reserve": reserve,
         "max_amount": limit,
+        "exhaustive": exhaustive,
         "prompt": prompt,
         "kv_cache_dtype": kv_cache_dtype,
     }
@@ -267,6 +276,7 @@ def fit(
                     modality,
                     media,
                     limit=limit,
+                    exhaustive=exhaustive,
                     context=context,
                     memory_bytes=memory_bytes,
                     gpu_memory_bytes=gpu_memory_bytes,
@@ -334,6 +344,7 @@ def _fit_one(
     on_probe,
     gpu_memory_bytes=None,
     weights_dtype=None,
+    exhaustive=False,
 ) -> FitResult:
     probes: dict[int, FitProbe] = {}
     budget: dict[str, int] = {}
@@ -388,8 +399,7 @@ def _fit_one(
             on_probe(model_id, result)
         return result
 
-    # Inputs that are too short for the processor: start from the first
-    # amount (1, 2, 4, ...) it can analyse.
+    # Skip a leading run of inputs too short for the processor.
     start, failed, shorter_error = 1, 0, None
     while True:
         try:
@@ -399,7 +409,7 @@ def _fit_one(
             if start >= limit:
                 raise
             shorter_error = str(error)
-            failed, start = start, min(limit, start * 2)
+            failed, start = start, start + 1 if exhaustive else min(limit, start * 2)
     # A non-power-of-two minimum may be the only duration that fits.
     while start - failed > 1:
         middle = (start + failed) // 2
@@ -408,13 +418,18 @@ def _fit_one(
             start = middle
         except _AnalysisError as error:
             failed, shorter_error = middle, str(error)
-    best = _search(
-        probe,
-        limit,
-        linear=modality == "image",
-        budget=lambda: state["budget"],
-        start=start,
-    )
+    if exhaustive:
+        # Rounding to a smaller patch grid can bring later durations back
+        # under budget. Never treat a failed analysis as a failed budget.
+        best = max((n for n in range(start, limit + 1) if probe(n).fits), default=0)
+    else:
+        best = _search(
+            probe,
+            limit,
+            linear=modality == "image",
+            budget=lambda: state["budget"],
+            start=start,
+        )
     over = next(
         (probes[a] for a in sorted(probes) if a > best and not probes[a].fits), None
     )

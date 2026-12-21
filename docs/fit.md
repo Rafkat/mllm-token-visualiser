@@ -35,7 +35,17 @@ for result in report.results:
 
 `max_amount` is the most images or whole seconds that fit, `at_max` the analysis at that amount (frames, tokens, KV cache), and `capped_from` and `shrinking_frames` the notes about sampling below.
 
-The search assumes prompt length never decreases as the input grows. Pixel rounding can break this assumption near a video resolution change. Use `sweep` to check nearby durations when that matters.
+## When a longer video uses fewer tokens
+
+The default search assumes prompt length never decreases as the input grows. A processor can shrink the patch grid as it samples more frames. In that case the fast search can miss a later duration that fits.
+
+Use `--exhaustive` with an explicit, small `--max` to check every whole second or image count through the limit. In Python, pass `exhaustive=True, max_amount=19`. The JSON field `settings.exhaustive` records the search mode. Doubling a duration limit roughly quadruples the amount of synthetic media generated.
+
+```bash
+mllm-tokens fit video -m Qwen/Qwen3-VL-2B-Instruct --context 11791 --max 19 --exhaustive
+```
+
+With Transformers 5.26.0 and the default 1280×720 video at 4 fps, 17 seconds needed 12,054 tokens, 18 seconds needed 11,791 and 19 seconds needed 12,085. The fast search returned 16 seconds. Checking every duration found 18 seconds, exactly on budget.
 
 ## Video that "fits" is not always video the model sees
 

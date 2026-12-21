@@ -149,6 +149,57 @@ def test_duration_bisection(tmp_path) -> None:
     assert len(result.probes) == 12
 
 
+@pytest.mark.parametrize(
+    ("context", "best", "over"),
+    [(99, 0, 1), (489, 5, 6), (490, 7, 8), (540, 8, None)],
+)
+def test_exhaustive_fit_recovers_after_a_resolution_drop(
+    tmp_path, context, best, over
+) -> None:
+    totals = [100, 200, 300, 400, 480, 520, 490, 540]
+
+    class Rounded(FakeAnalyzer):
+        def analyze(self, messages, **options):
+            report = super().analyze(messages, **options)
+            seconds = report.media[0].properties["frames_sampled"] // 2
+            report.total_tokens = totals[seconds - 1]
+            report.kv_cache_bytes = report.total_tokens * PER_TOKEN
+            report.tokens_by_kind = lambda: {"video": report.total_tokens - 20}
+            return report
+
+    result = run(
+        "video",
+        tmp_path,
+        load=Rounded.load(),
+        context=context,
+        exhaustive=True,
+        max_amount=len(totals),
+    )
+    assert [p.total_tokens for p in result.probes] == totals
+    assert result.max_amount == best
+    assert (result.over.amount if result.over else None) == over
+    assert result.limited == (best == len(totals))
+    assert len(FakeAnalyzer.calls) == len(totals)
+
+
+def test_exhaustive_fit_preserves_processor_failures(tmp_path) -> None:
+    class Limited(FakeAnalyzer):
+        def analyze(self, messages, **options):
+            seconds = self.frames(messages[0].content)[0] // 2
+            if seconds < 3:
+                raise ValueError("too short")
+            if seconds == 5:
+                raise RuntimeError("decoder failed")
+            return super().analyze(messages, **options)
+
+    valid = run("video", tmp_path, load=Limited.load(), exhaustive=True, max_amount=4)
+    assert valid.min_amount == 3 and valid.max_amount == 4
+    invalid = run("video", tmp_path, load=Limited.load(), exhaustive=True, max_amount=6)
+    assert invalid.error == "RuntimeError: decoder failed"
+    with pytest.raises(ValueError, match="max_amount"):
+        run("video", tmp_path, exhaustive=True)
+
+
 def test_capped_input_reaches_the_search_limit(tmp_path) -> None:
     result = run("audio", tmp_path, load=FakeAnalyzer.load(cap=500), max_amount=100)
 
@@ -198,6 +249,15 @@ def test_only_first_valid_duration_fits(tmp_path) -> None:
         run("image", tmp_path, max_amount=0)
 
 
+@pytest.mark.parametrize("invalid", [0, -1, 1.5, True])
+def test_invalid_fit_bounds_are_rejected_before_probing(tmp_path, invalid) -> None:
+    with pytest.raises(ValueError, match="context"):
+        run("image", tmp_path, context=invalid)
+    with pytest.raises(ValueError, match="max_amount"):
+        run("video", tmp_path, exhaustive=True, max_amount=invalid)
+    assert not FakeAnalyzer.calls
+
+
 def test_parse_bytes() -> None:
     assert parse_bytes("8GiB") == 8 * 2**30
     assert parse_bytes("1.5 GB") == 1_500_000_000
@@ -236,6 +296,8 @@ def test_report_views(tmp_path) -> None:
     assert "990 (context − 10)" in output
     assert "32 s" in output and "50 s+" in output
     assert "search limit (50 s) reached" in output
+    assert "--exhaustive" in output
+    assert payload["settings"]["exhaustive"] is False
     assert payload["results"][0]["max_amount"] == 32
 
 
@@ -257,6 +319,21 @@ def test_cli(monkeypatch) -> None:
     assert "8 images" in table.output
     assert json.loads(as_json.stdout)["results"][0]["max_amount"] == 4
     assert bad.exit_code == 2
+
+
+def test_cli_exhaustive_requires_a_bound(monkeypatch) -> None:
+    monkeypatch.setattr(
+        analyzer, "Analyzer", SimpleNamespace(from_pretrained=FakeAnalyzer.load())
+    )
+    runner = CliRunner()
+    args = ["fit", "video", "-m", "toy", "--exhaustive"]
+    missing = runner.invoke(app, args)
+    assert missing.exit_code == 2 and "--max" in missing.output
+    output = runner.invoke(app, [*args, "--max", "5", "-f", "json"])
+    assert output.exit_code == 0, output.output
+    data = json.loads(output.stdout)
+    assert data["settings"]["exhaustive"] is True
+    assert [p["amount"] for p in data["results"][0]["probes"]] == [1, 2, 3, 4, 5]
 
 
 def test_frames_and_capped_inputs(tmp_path) -> None:
