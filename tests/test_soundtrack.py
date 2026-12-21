@@ -1,5 +1,7 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 
+import av
 import numpy as np
 import pytest
 import torch
@@ -79,6 +81,73 @@ def test_generated_video_has_a_soundtrack(tmp_path, sound_video) -> None:
     # 2 s at 16 kHz, give or take the encoder's padding
     assert abs(len(samples) - 32_000) < 2_048
     assert 0.05 < np.abs(samples).max() < 0.2  # the quiet tone
+
+
+def test_unreadable_media_is_not_silent(tmp_path) -> None:
+    path = tmp_path / "broken.mp4"
+    with pytest.raises(FileNotFoundError):
+        has_audio_stream(path)
+    path.write_bytes(b"invalid container")
+    with pytest.raises(av.error.InvalidDataError):
+        has_audio_stream(path)
+    with pytest.raises(av.error.InvalidDataError):
+        load_soundtrack(path, 16_000)
+
+
+def test_resample_first_stereo_track_and_flush(tmp_path) -> None:
+    # Lossless PCM avoids encoder padding. Only the left channel of the
+    # first track has a signal, so selecting either channel alone is wrong.
+    path = tmp_path / "tracks.mka"
+    with av.open(str(path), "w") as container:
+        tracks = [
+            container.add_stream("pcm_s16le", rate=48_000, layout="stereo")
+            for _ in range(2)
+        ]
+        for track, left in zip(tracks, (8192, 0), strict=True):
+            samples = np.zeros((1, 4800 * 2), dtype=np.int16)
+            samples[0, ::2] = left
+            frame = av.AudioFrame.from_ndarray(samples, format="s16", layout="stereo")
+            frame.sample_rate = 48_000
+            for packet in track.encode(frame):
+                container.mux(packet)
+            for packet in track.encode():
+                container.mux(packet)
+
+    assert has_audio_stream(path)
+    audio = load_soundtrack(path, 16_000)
+    assert audio.shape == (1600,)  # includes the resampler's delayed tail
+    assert audio.dtype == np.float32
+    # FFmpeg's float mono mix weights each stereo channel by 1/sqrt(2).
+    np.testing.assert_allclose(audio, (8192 / 32768) / np.sqrt(2), atol=1e-4)
+
+
+def test_empty_audio_stream_and_decode_failure(monkeypatch) -> None:
+    stream = object()
+
+    def decode(selected):
+        assert selected is stream
+        return iter(())
+
+    container = SimpleNamespace(streams=SimpleNamespace(audio=[stream]), decode=decode)
+    monkeypatch.setattr(av, "open", lambda path: nullcontext(container))
+    assert has_audio_stream("empty.mp4")
+    audio = load_soundtrack("empty.mp4", 16_000)
+    assert audio.dtype == np.float32 and audio.shape == (0,)
+
+    def broken_decode(selected):
+        raise OSError("broken packet")
+
+    container.decode = broken_decode
+    with pytest.raises(OSError, match="broken packet"):
+        load_soundtrack("broken.mp4", 16_000)
+
+
+def test_lfm3_rejects_mixed_video_tracks(tmp_path, sound_video) -> None:
+    silent = tmp_path / "silent.mp4"
+    make_video(silent, 1, 32, 32, 4)
+    adapter = Lfm3OmniAdapter("m", None, None, {"soundtrack": True})
+    with pytest.raises(ValueError, match="all videos or none.*silent.mp4"):
+        adapter.analyze([Message.user(Video(sound_video), Video(silent))])
 
 
 def test_soundtrack_keys_skip_silent_videos(tmp_path, sound_video) -> None:

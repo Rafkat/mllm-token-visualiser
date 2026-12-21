@@ -639,6 +639,37 @@ def test_mixed_soundtracks_and_standalone_audio(tmp_path) -> None:
     assert len(report.warnings) == 1 and "silent.mp4" in report.warnings[0]
 
 
+def test_omni_batched_soundtracks_follow_the_feature_mask(tmp_path) -> None:
+    from mllm_tokens.media import load_soundtrack
+    from mllm_tokens.sweep import make_audio, make_video
+
+    short, long, audio = tmp_path / "s.mp4", tmp_path / "l.mp4", tmp_path / "a.wav"
+    make_video(short, 3, 320, 240, 8, soundtrack=True)
+    make_video(long, 6, 480, 320, 8, soundtrack=True)
+    make_audio(audio, 2)
+    analyzer = Analyzer.from_pretrained(
+        "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        options={"num_frames": 8, "max_pixels": 100_000, "soundtrack": True},
+    )
+    processor = analyzer._adapter.processor
+    for left, right in ((short, long), (long, short)):
+        items = [IMAGE, Video(left), Audio(audio), Video(right), Text("Describe.")]
+        report = analyzer.analyze([Message.user(*items)])
+        # A short clip can have one more active feature frame in a padded
+        # batch. Use the actual batch order, not sums of isolated prompts.
+        samples = [load_soundtrack(path, 16_000) for path in (left, audio, right)]
+        features, _ = processor._process_audio(samples, **processor.audio_kwargs)
+        expected = list(map(int, features["num_audio_tokens"]))
+        tracks = [d for d in report.media if d.modality == "audio"]
+        assert [d.content_index for d in tracks] == [1, 2, 3]
+        assert [d.tokens for d in tracks] == expected
+        assert report.audio_tokens == sum(expected)
+        assert report.image_tokens == 88
+        videos = [d for d in report.media if d.modality == "video"]
+        assert [d.properties["frames_sampled"] for d in videos] == [8, 8]
+        assert sum(report.tokens_by_kind().values()) == len(report.token_ids)
+
+
 def test_joyai_live_loop_counts_with_its_processor() -> None:
     from mllm_tokens.live_loop import live_timeline
 
