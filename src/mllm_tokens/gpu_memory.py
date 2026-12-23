@@ -33,6 +33,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
+
 # Bytes per value of each safetensors dtype.
 SAFETENSORS_DTYPE_BYTES = {
     "F64": 8,
@@ -109,11 +111,16 @@ class GpuMemoryEstimate:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "memory",
             **asdict(self),
             "total_bytes": self.total_bytes,
             "required_bytes": self.required_bytes,
             "activation_confidence": self.activation_confidence,
         }
+
+    def to_json(self, *, indent: int | None = 2) -> str:
+        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
 
 
 def parameter_counts(model_id: str, *, revision: str | None = None) -> dict[str, int]:

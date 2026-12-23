@@ -22,11 +22,12 @@ src/mllm_tokens/
 ├── conversations.py     conversation sets
 ├── prefix.py            prefix-cache reuse between prompts
 ├── turns.py             turn-by-turn growth
-├── streaming.py         MiniCPM-o and Sage-Interaction full-duplex simulation
+├── streaming.py         duplex simulation and recorded count replay
 ├── live_loop.py         JoyAI per-request simulation
 ├── sweep.py             token growth over size or duration
 ├── fit.py               what fits a context or memory budget
-├── gpu_memory.py        weights + KV cache + activations estimate
+├── planning.py          video trade-offs under a token budget
+├── gpu_memory.py        weights, KV cache, fixed state and activations
 ├── registry.py          adapter selection
 ├── templates/           report, conversations, turns, stream, and sweep pages
 └── adapters/
@@ -113,6 +114,21 @@ Verify the public import:
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 
+## Compatibility checks
+
+Run the offline suite under each supported Python minor (3.11–3.14) in
+separate environments with the project and test dependencies installed.
+Repeat on the locked environment and a fresh installation before release.
+
+```bash
+python -m pytest --ignore=tests/integration -W error::DeprecationWarning:av -W error::DeprecationWarning:mllm_tokens
+```
+
+`tests/test_public_contracts.py` checks earlier imports, representative
+call signatures and core JSON fields for every report type against the
+[public contract](python-api.md#compatibility-and-json). Keep older test
+cases when adding optional fields.
+
 ## Reproducible release builds
 
 Run `bash scripts/build_release.sh` from a clean checkout of the intended
@@ -168,7 +184,9 @@ Before a release, run the whole suite against the dependency versions a fresh in
 - [x] Report token growth and cache reuse per turn
 - [x] Report token growth per streaming chunk (MiniCPM-o 4.5 full duplex)
 - [x] Estimate KV-cache growth and retained context during streaming inference
-- [ ] Separate input-context, generated-text, and generated-audio accounting where the model exposes distinct generation pipelines
+- [x] Separate LLM input, generated text, control positions and recorded audio codec output
+- [x] Rank measured video settings under a token budget
+- [x] Define versioned core JSON fields and check existing Python entry points
 - [x] Add adapter-level unit and integration fixtures
 - [x] Add a CLI built on the library API
 - [x] Add richer terminal visualisation and export formats

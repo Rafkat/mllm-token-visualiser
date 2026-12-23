@@ -31,6 +31,7 @@ from typing import Any, Literal
 
 from mllm_tokens.gpu_memory import activation_confidence, validate_gpu_margin
 from mllm_tokens.inputs import Audio, Image, Message, Text, Video
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
 from mllm_tokens.sweep import (
     DEFAULT_VIDEO_SIZE,
     make_audio,
@@ -179,6 +180,8 @@ class FitReport:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "fit",
             "modality": self.modality,
             "unit": UNITS[self.modality],
             "settings": self.settings,

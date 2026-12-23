@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
 from mllm_tokens.sweep import SweepPoint, _analyze_point, _make_inputs
 
 PRIORITIES = ("duration", "spatial", "temporal")
@@ -66,6 +67,8 @@ class VideoPlan:
         indices = {id(c): i for i, c in enumerate(self.choices)}
         frontier = [indices[id(c)] for c in self.frontier()]
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "plan-video",
             **asdict(self),
             "frontier": frontier,
             "recommended_index": frontier[0] if frontier else None,

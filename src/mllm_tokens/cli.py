@@ -22,7 +22,7 @@ from rich.table import Table
 
 from mllm_tokens.display import format_bytes
 from mllm_tokens.inputs import Audio, Image, Message, Text, Video
-from mllm_tokens.report import TOKEN_KINDS, TokenReport
+from mllm_tokens.report import REPORT_SCHEMA_VERSION, TOKEN_KINDS, TokenReport
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
@@ -1565,7 +1565,11 @@ def comparison_rows(results: list[tuple[str, TokenReport | str]]) -> list[dict]:
     columns = _item_columns(results)
     rows = []
     for model, result in results:
-        row: dict[str, Any] = {"model": model}
+        row: dict[str, Any] = {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "compare",
+            "model": model,
+        }
         if isinstance(result, str):
             row |= dict.fromkeys(("total_tokens", *TOKEN_KINDS, "kv_cache_bytes"))
             row |= {"items": None, "messages": None, "warnings": None}

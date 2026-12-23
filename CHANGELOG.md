@@ -5,6 +5,29 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
+## [Unreleased]
+
+### Added
+
+- `plan-video` compares measured video settings within a token budget.
+  `fit --descending --max N` searches down from a bound for the longest
+  fit even when token counts decrease at a later duration.
+- `stream-trace` replays recorded one-second counts with optional model
+  KV estimates. Stream reports separate text, control and audio output.
+- Versioned [JSON report fields](docs/python-api.md#compatibility-and-json)
+  and a reproducible build check in `scripts/build_release.sh`.
+
+### Changed
+
+- GPU budgets include known Qwen3.5 recurrent state. Text-only BF16
+  estimates use separate measurements for two Qwen 2B layouts up to
+  15,016 prompt tokens. Keep a margin for workload differences.
+
+### Fixed
+
+- Deprecated PyAV codec access and NumPy conversions in Qwen3-Omni.
+- Stream cache peaks now include retained text markers after eviction.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added

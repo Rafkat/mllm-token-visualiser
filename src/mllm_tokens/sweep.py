@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from mllm_tokens.inputs import Audio, Image, Message, Text, Video
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
 
 SweepModality = Literal["image", "video", "audio"]
 
@@ -132,6 +133,8 @@ class SweepResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "sweep",
             "modality": self.modality,
             "x_label": self.x_label,
             "prompt": self.prompt,

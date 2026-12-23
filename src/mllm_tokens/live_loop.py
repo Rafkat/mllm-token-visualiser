@@ -38,6 +38,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
+
 # Defaults of services/webinfer/scripts/start_adapter.sh.
 CHUNK = 100
 COMPRESS_EVERY = 5
@@ -166,6 +168,8 @@ class LiveTimeline:
         peak = max(self.requests, key=lambda r: r.prompt_tokens, default=None)
         over = self.first_over_context()
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "live",
             "model_id": self.model_id,
             "settings": self.settings,
             "kv_cache_dtype": self.kv_cache_dtype,

@@ -68,8 +68,12 @@ mllm-tokens plan-video Qwen/Qwen3-VL-8B-Instruct --context 11791 \
 from mllm_tokens.planning import plan_video
 
 plan = plan_video(
-    "Qwen/Qwen3-VL-8B-Instruct", context=11791, seconds=[16, 17, 18],
-    sizes=[(1280, 720), (640, 360)], rates=[1, 2], priority="temporal",
+    "Qwen/Qwen3-VL-8B-Instruct",
+    context=11791,
+    seconds=[16, 17, 18],
+    sizes=[(1280, 720), (640, 360)],
+    rates=[1, 2],
+    priority="temporal",
 )
 for choice in plan.frontier():
     print(choice.point.seconds, choice.requested_fps, choice.point.total_tokens)

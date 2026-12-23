@@ -39,6 +39,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
+
 WINDOW_MODES = ("off", "basic", "context")
 UNIT_KINDS = ("image", "audio", "text", "template", "generated")
 
@@ -193,6 +195,8 @@ class StreamTimeline:
     def to_dict(self) -> dict[str, Any]:
         over = self.first_over_context()
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "stream",
             "model_id": self.model_id,
             "settings": self.settings,
             "kv_cache_dtype": self.kv_cache_dtype,
