@@ -1222,11 +1222,22 @@ def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> Renderable
             estimate.activation_bytes,
             f"{estimate.prompt_tokens:,} prompt tokens × "
             f"{estimate.activation_vectors_per_token:g} hidden-size vectors "
-            f"({estimate.activation_confidence})",
+            f"({estimate.activation_confidence})"
+            + (
+                f" + {format_bytes(estimate.activation_overhead_bytes)} overhead"
+                if estimate.activation_overhead_bytes
+                else ""
+            ),
         ),
     )
     for name, value, how in rows:
         table.add_row(name, format_bytes(value), how)
+    if estimate.fixed_state_bytes:
+        table.add_row(
+            "Fixed state",
+            format_bytes(estimate.fixed_state_bytes),
+            "convolution and recurrent tensors",
+        )
     table.add_row(Text("Total", style="bold"), format_bytes(estimate.total_bytes), "")
     if estimate.gpu_margin_bytes:
         table.add_row("GPU margin", format_bytes(estimate.gpu_margin_bytes), "headroom")
@@ -1373,6 +1384,13 @@ def render_fit(report: Any) -> RenderableType:
                     f"{first.amount:,} s, {last.tokens_per_frame:,.0f} at "
                     f"{last.amount:,} s, as the processor bounds the pixels of "
                     "the whole video."
+                )
+            )
+        if result.fixed_state_bytes:
+            notes.append(
+                Text(
+                    f"{result.model_id} fixed state "
+                    f"{format_bytes(result.fixed_state_bytes)}"
                 )
             )
         if result.weights_bytes is not None:

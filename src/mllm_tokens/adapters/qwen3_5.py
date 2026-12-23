@@ -17,7 +17,8 @@ class Qwen3_5Adapter(Qwen3VLAdapter):
         "KV cache: only full_attention layers (text_config.layer_types) keep "
         "keys and values per position; the fixed-size state of the "
         "linear_attention layers does not grow with the prompt and is not "
-        "included.",
+        "included in KV bytes. GPU budgets estimate it separately when "
+        "the required dimensions are available.",
     )
 
     ASSUMPTIONS = Qwen3VLAdapter.ASSUMPTIONS + KV_ASSUMPTIONS

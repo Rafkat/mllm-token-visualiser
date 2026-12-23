@@ -62,10 +62,11 @@ All values are architectural estimates. They exclude model weights, encoder acti
 
 `memory` prints analysis warnings alongside the estimate. Its JSON includes `requested_options`, `accepted_options` and `warnings` so you can check whether the adapter ignored any settings.
 
-The KV cache is one part of what a GPU needs. `mllm-tokens memory` estimates all three parts for one prompt, and `fit --gpu-memory` finds the largest input whose total fits a card:
+The KV cache is one part of what a GPU needs. `mllm-tokens memory` estimates the following components for one prompt, and `fit --gpu-memory` finds the largest input whose total fits a card:
 
 - **Weights**: the checkpoint's parameter counts per dtype, from the Hub's safetensors metadata (or the headers of every top-level `.safetensors` file in a local folder, which should contain just one checkpoint). No weights are downloaded. `--weights-dtype bfloat16` counts floating-point weights at that dtype, as when a checkpoint is loaded with `dtype=...`. The whole checkpoint is counted, including parts a run may not load, such as an omni model's speech decoder or multi-token-prediction layers.
-- **KV cache**: as above, for the prompt plus `--new-tokens`.
+- **KV cache** for the prompt plus `--new-tokens`.
+- **Fixed state** for Qwen3.5 text decoders with known linear-attention dimensions. Each layer holds its convolution history in bfloat16 and a recurrent matrix per value head in float32. At batch one the measured 2B state is 19,759,104 bytes across 18 layers. Both GPU budgets count it once. `--memory` remains KV-only. `fixed_state_bytes` is null for unsupported layouts or missing dimensions.
 - **Activations**: the transient peak of the prefill (vision encoder and decoder), estimated as prompt tokens × vectors per token × the text `hidden_size` × 2 bytes. The vectors per token were measured per family; families without a measurement use 80, rounded up from the largest measured factor (77.6).
 
 ```bash
@@ -102,15 +103,30 @@ The `activation_confidence` field identifies the evidence behind the estimate. T
 
 | Label | Basis |
 |---|---|
+| `text-calibrated` | Text-only reports for the two measured Qwen 2B decoder layouts, with bfloat16 assumptions and up to 15,016 prompt tokens |
 | `family-calibrated` | Video input with a factor measured on video prompts from this model family |
 | `extrapolated` | A family's video factor applied to another modality or a bare token count |
 | `fallback` | A common factor for a family without measurements |
 
-For example, on an RTX 3060 with Qwen3-VL-2B-Instruct, batch 1, bfloat16, SDPA and 512 generated tokens, a 12,054-token video prompt peaked at 6,750 MiB versus an estimate of 6,751 MiB. A 15,012-token text prompt peaked at 6,483 MiB versus an estimate of 7,398 MiB. The same factor can overestimate text prompts substantially because they skip the vision encoder.
+For example, on an RTX 3060 with Qwen3-VL-2B-Instruct, batch 1, bfloat16, SDPA and 512 generated tokens, a 12,054-token video prompt peaked at 6,750 MiB versus an estimate of 6,751 MiB. The original video factor predicted 7,398 MiB for a 15,012-token text prompt that peaked at 6,483 MiB. Text prompts skip the vision encoder.
+
+The text profiles use 14 vectors plus 16 MiB for Qwen3-VL-2B and 30 vectors
+plus 24 MiB for Qwen3.5-2B. `activation_bytes` includes the fixed overhead.
+These are empirical fits from repeated text on an RTX 3060, batch one,
+bfloat16 SDPA, Transformers 5.26.0. Matching decoder dimensions trigger the
+profile when image, video and audio counts are all explicitly zero.
+Bare counts, other layouts, different requested dtypes and longer prompts
+retain the family estimate. Crossing the profile boundary can change the
+estimate abruptly. The checkpoint total still includes unused tensors.
+In a follow-up with a different repeated phrase and five prompt lengths
+(222–13,946 positions, 4–160 generated tokens), mean absolute peak error
+fell from 400 to 35 MiB for Qwen3-VL-2B and from 384 to 133 MiB for
+Qwen3.5-2B. Both estimates got worse on the shortest prompt. These runs
+used the same two checkpoints and GPU. Leave headroom for other workloads.
 
 ### Measurements
 
-The activation factors come from `scripts/frame_count_check.py`, which records `torch.cuda.max_memory_allocated` while each model answers video prompts. Of 70 historical attempts, 66 recorded a peak on an RTX 4070 (bfloat16 weights, batch 1, 631–13,161 prompt tokens, Transformers 5.26.0 except WeMM-Video on 5.2.0). Three Gemma 4 generations ran out of memory and one input failed preprocessing. The table shows calibration results on the completed runs. It does not measure accuracy on independent data.
+The activation factors come from `scripts/frame_count_check.py`, which records `torch.cuda.max_memory_allocated` while each model answers video prompts. Of 70 historical attempts, 66 recorded a peak on an RTX 4070 (bfloat16 weights, batch 1, 631–13,161 prompt tokens, Transformers 5.26.0 except WeMM-Video on 5.2.0). Three Gemma 4 generations ran out of memory and one input failed preprocessing. The table shows historical calibration results on completed runs before the separate fixed-state term. It does not measure accuracy on independent data.
 
 | Model | Weights | Vectors per token | Estimate − measured peak |
 |---|---:|---:|---:|

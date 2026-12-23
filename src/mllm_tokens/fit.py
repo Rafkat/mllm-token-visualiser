@@ -118,6 +118,7 @@ class FitResult:
     error: str | None = None
     accepted_options: dict[str, Any] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
+    fixed_state_bytes: int | None = None
 
     @property
     def activation_confidence(self) -> str | None:
@@ -488,6 +489,7 @@ def _fit_one(
         probes=tuple(probes[a] for a in sorted(probes)),
         kv_cache_bytes_per_token=state["per_token"],
         weights_bytes=state.get("weights_bytes"),
+        fixed_state_bytes=state.get("fixed_state_bytes"),
         activation_bytes_per_token=state.get("activation_bytes_per_token"),
         activation_calibrated=state.get("activation_calibrated"),
         accepted_options=state["accepted_options"],
@@ -574,14 +576,15 @@ def _gpu_budget(
 ) -> dict[str, Any]:
     """The most tokens whose KV cache and activations fit in the GPU memory
     left after the weights, with the parts of the estimate."""
-    from mllm_tokens.gpu_memory import activation_bytes_per_token
+    from mllm_tokens.gpu_memory import activation_bytes_per_token, fixed_state_bytes
 
     weights = model_weights_bytes(model_id, weights_dtype)
     per_token, calibrated = activation_bytes_per_token(analyzer)
     size = getattr(analyzer, "kv_cache_bytes", None)
     if not callable(size) or not size(1, dtype):
         raise ValueError("no KV-cache layout for a GPU memory budget")
-    left = gpu_memory_bytes - weights
+    fixed = fixed_state_bytes(analyzer)
+    left = gpu_memory_bytes - weights - (fixed or 0)
     # The answer occupies cache positions but is outside the prefill.
     tokens = _most_tokens(
         lambda t: size(t, dtype) + per_token * max(0, t - reserve), left
@@ -589,6 +592,7 @@ def _gpu_budget(
     return {
         "tokens": tokens,
         "weights_bytes": weights,
+        "fixed_state_bytes": fixed,
         "activation_bytes_per_token": per_token,
         "activation_calibrated": calibrated,
     }

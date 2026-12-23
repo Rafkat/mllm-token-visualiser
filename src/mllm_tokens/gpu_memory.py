@@ -1,6 +1,9 @@
 """Total GPU memory to run a prompt: weights, KV cache, and activations.
 
-An estimate in three parts:
+Reported components:
+
+- **Fixed state**: convolution and recurrent tensors for supported
+  hybrid decoders, separate from the position-dependent KV cache.
 
 - **Weights**: the checkpoint's parameter counts per dtype, from the Hub's
   safetensors metadata (or the headers of local ``.safetensors`` files), no
@@ -81,10 +84,17 @@ class GpuMemoryEstimate:
     weights_dtype: str | None = None
     gpu_margin_bytes: int = 0
     video_prompt: bool = False
+    fixed_state_bytes: int | None = None
+    activation_overhead_bytes: int = 0
 
     @property
     def total_bytes(self) -> int:
-        return self.weights_bytes + self.kv_cache_bytes + self.activation_bytes
+        return (
+            self.weights_bytes
+            + self.kv_cache_bytes
+            + self.activation_bytes
+            + (self.fixed_state_bytes or 0)
+        )
 
     @property
     def required_bytes(self) -> int:
@@ -93,6 +103,8 @@ class GpuMemoryEstimate:
 
     @property
     def activation_confidence(self) -> str:
+        if self.activation_overhead_bytes:
+            return "text-calibrated"
         return activation_confidence(self.activation_calibrated, self.video_prompt)
 
     def to_dict(self) -> dict[str, Any]:
@@ -176,6 +188,73 @@ def activation_bytes_per_token(analyzer: Any) -> tuple[int, bool]:
     return round(vectors * hidden * ACTIVATION_BYTES), calibrated
 
 
+def fixed_state_bytes(analyzer: Any) -> int | None:
+    """Batch one, bfloat16 convolution and float32 recurrence. Unknown is None."""
+    adapter = getattr(analyzer, "_adapter", analyzer)
+    config = adapter._kv_cache_config()
+    layers = getattr(config, "layer_types", None)
+    if not isinstance(layers, (list, tuple)) or "linear_attention" not in layers:
+        return None
+    if getattr(config, "model_type", None) not in {"qwen3_5_text", "qwen3_5_moe_text"}:
+        return None
+    dimensions = [
+        getattr(config, key, None)
+        for key in (
+            "linear_num_key_heads",
+            "linear_key_head_dim",
+            "linear_num_value_heads",
+            "linear_value_head_dim",
+            "linear_conv_kernel_dim",
+        )
+    ]
+    if any(type(n) is not int or n < 1 for n in dimensions):
+        return None
+    keys, k, values, v, kernel = dimensions
+    conv = (2 * keys * k + values * v) * kernel * 2
+    recurrent = values * k * v * 4
+    return layers.count("linear_attention") * (conv + recurrent)
+
+
+# Text-only prefill on RTX 3060, batch one, bfloat16 SDPA. Each entry
+# gives the slope in hidden-size vectors and fixed overhead in MiB.
+_TEXT_PROFILES = {
+    ("qwen3_vl_text", 28, 16, 8, 128, 151936): (14.0, 16),
+    ("qwen3_5_text", 24, 8, 2, 256, 248320): (30.0, 24),
+}
+
+
+def _text_profile(adapter, report, weights_dtype, kv_cache_dtype):
+    if weights_dtype not in (None, "bfloat16") or kv_cache_dtype != "bfloat16":
+        return None
+    if not 0 < getattr(report, "total_tokens", 0) <= 15_016:
+        return None
+    if any(
+        getattr(report, f"{kind}_tokens", None) != 0
+        for kind in ("image", "video", "audio")
+    ):
+        return None
+    cfg = adapter._kv_cache_config()
+    if (
+        getattr(cfg, "hidden_size", None) != 2048
+        or getattr(cfg, "intermediate_size", None) != 6144
+    ):
+        return None
+    layout = tuple(
+        getattr(cfg, field, None)
+        for field in (
+            "model_type",
+            "num_hidden_layers",
+            "num_attention_heads",
+            "num_key_value_heads",
+            "head_dim",
+            "vocab_size",
+        )
+    )
+    if layout[0] == "qwen3_5_text" and fixed_state_bytes(adapter) != 19_759_104:
+        return None
+    return _TEXT_PROFILES.get(layout)
+
+
 def estimate_gpu_memory(
     analyzer: Any,
     prompt_tokens: Any,
@@ -205,14 +284,24 @@ def estimate_gpu_memory(
     if kv is None:
         raise ValueError(f"no KV-cache layout for {model_id}")
     per_token, calibrated = activation_bytes_per_token(adapter)
+    vectors = activation_vectors(adapter)[0]
+    overhead = 0
+    profile = _text_profile(adapter, prompt_tokens, weights_dtype, kv_cache_dtype)
+    if profile:
+        vectors, mib = profile
+        per_token = round(vectors * 2048 * ACTIVATION_BYTES)
+        overhead = mib * 2**20
+        calibrated = True
     return GpuMemoryEstimate(
         model_id=model_id,
         prompt_tokens=prompt,
         new_tokens=new_tokens,
         weights_bytes=int(weights),
         kv_cache_bytes=int(kv),
-        activation_bytes=per_token * prompt,
-        activation_vectors_per_token=activation_vectors(adapter)[0],
+        activation_bytes=per_token * prompt + overhead,
+        activation_overhead_bytes=overhead,
+        fixed_state_bytes=fixed_state_bytes(adapter) if prompt or new_tokens else None,
+        activation_vectors_per_token=vectors,
         activation_calibrated=calibrated,
         weights_dtype=weights_dtype,
         gpu_margin_bytes=gpu_margin_bytes,
