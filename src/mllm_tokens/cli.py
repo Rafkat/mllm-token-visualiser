@@ -86,6 +86,12 @@ class MemoryFormat(StrEnum):
     json = "json"
 
 
+class PlanFormat(StrEnum):
+    table = "table"
+    json = "json"
+    html = "html"
+
+
 class FitFormat(StrEnum):
     table = "table"
     json = "json"
@@ -1017,6 +1023,69 @@ def sweep(
         raise typer.Exit(code=1)
 
 
+@app.command("plan-video")
+def plan_video_command(
+    model: Annotated[str, typer.Argument(help="Model ID or local path.")],
+    context: Annotated[int, typer.Option("--context", min=1)],
+    seconds: Annotated[
+        str, typer.Option("--seconds", help="Whole seconds, comma-separated.")
+    ],
+    sizes: Annotated[
+        str, typer.Option("--sizes", help="Comma-separated WIDTHxHEIGHT.")
+    ],
+    rates: Annotated[
+        str, typer.Option("--rates", help="Requested sampling rates in fps.")
+    ],
+    fps: Annotated[int, typer.Option("--fps", min=1, help="Source frame rate.")] = 4,
+    reserve: Annotated[int, typer.Option("--reserve", min=0)] = 0,
+    priority: Annotated[
+        str, typer.Option("--priority", help="duration, spatial or temporal")
+    ] = "duration",
+    prompt: Annotated[str, typer.Option("--prompt")] = "Describe this.",
+    output_format: Annotated[PlanFormat | None, typer.Option("--format", "-f")] = None,
+    output: OutputOpt = None,
+    trust_remote_code: RemoteCodeOpt = False,
+) -> None:
+    """Compare video sizes, durations and sampling rates under a token budget."""
+    from mllm_tokens.planning import HEADERS, plan_video
+    from mllm_tokens.sweep import parse_size
+
+    try:
+        plan = plan_video(
+            model,
+            context=context,
+            seconds=[int(n) for n in seconds.split(",")],
+            sizes=[parse_size(s) for s in sizes.split(",")],
+            rates=[float(r) for r in rates.split(",")],
+            source_fps=fps,
+            reserve=reserve,
+            priority=priority,
+            prompt=prompt,
+            trust_remote_code=trust_remote_code,
+        )
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    suffix = output.suffix.lower() if output else ""
+    fmt = output_format or {".json": PlanFormat.json, ".html": PlanFormat.html}.get(
+        suffix, PlanFormat.table
+    )
+    if fmt is PlanFormat.table:
+        table = Table(*HEADERS, title=f"Video plan · {context - reserve} prompt tokens")
+        for row in plan.rows():
+            table.add_row(*row)
+        console = _file_console(output) if output else Console()
+        try:
+            console.print(table, markup=False)
+        finally:
+            if output:
+                console.file.close()
+    else:
+        _emit(plan.to_html() if fmt is PlanFormat.html else plan.to_json(), output)
+    if not any(choice.fits for choice in plan.choices):
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def fit(
     modality: Annotated[
@@ -1066,6 +1135,13 @@ def fit(
             help="Search limit: images, or seconds (default 1024 images, 3600 s).",
         ),
     ] = None,
+    descending: Annotated[
+        bool,
+        typer.Option(
+            "--descending",
+            help="Search down from --max to the largest fit, allowing token drops.",
+        ),
+    ] = False,
     exhaustive: Annotated[
         bool,
         typer.Option(
@@ -1119,6 +1195,8 @@ def fit(
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
 
+    if descending and (max_amount is None or exhaustive):
+        raise typer.BadParameter("--descending needs --max and excludes --exhaustive")
     if exhaustive and max_amount is None:
         raise typer.BadParameter("--exhaustive requires an explicit --max")
     unit = "images" if modality.value == "image" else "s"
@@ -1146,6 +1224,7 @@ def fit(
         fps=fps,
         max_amount=max_amount,
         exhaustive=exhaustive,
+        descending=descending,
         prompt=prompt,
         kv_cache_dtype=kv_dtype,
         options=_options(

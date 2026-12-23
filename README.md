@@ -82,6 +82,7 @@ Each use has its own page:
 | `mllm-tokens analyze` | How many tokens of each kind does this prompt take, per message and media item? | [Analysing a prompt](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/analyze.md) |
 | `mllm-tokens compare` | How do several models count the same input? | [Analysing a prompt](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/analyze.md) |
 | `mllm-tokens sweep` | How do tokens, processed frame size and effective fps change as inputs grow? | [Token growth](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/sweep.md) |
+| `mllm-tokens plan-video` | Which duration, resolution and sampling rate fit my token budget? | [Video planning](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/fit.md#compare-video-settings) |
 | `mllm-tokens fit` | How many images, or how long a video or audio clip, fits a context, KV-cache, or GPU memory budget? | [What fits](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/fit.md) |
 | `mllm-tokens memory` | How much GPU memory does a prompt need: weights, KV cache, and activations (estimate)? | [KV-cache estimation](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/kv-cache.md#total-gpu-memory-memory-fit---gpu-memory) |
 | `mllm-tokens conversations` | Which conversations and messages take the most tokens across a set, and how much could a prefix cache reuse? | [Conversation sets](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/conversations.md) |

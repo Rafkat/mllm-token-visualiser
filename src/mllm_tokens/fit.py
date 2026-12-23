@@ -226,6 +226,7 @@ def fit(
     fps: int = DEFAULT_FIT_FPS,
     max_amount: int | None = None,
     exhaustive: bool = False,
+    descending: bool = False,
     prompt: str = "Describe this.",
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
@@ -246,6 +247,10 @@ def fit(
     validate_gpu_margin(gpu_margin_bytes)
     if gpu_margin_bytes and gpu_memory_bytes is None:
         raise ValueError("gpu_margin_bytes requires gpu_memory_bytes")
+    if descending and exhaustive:
+        raise ValueError("choose either descending or exhaustive")
+    if descending and max_amount is None:
+        raise ValueError("descending search requires an explicit max_amount")
     if exhaustive and max_amount is None:
         raise ValueError("exhaustive search requires an explicit max_amount")
     limit = DEFAULT_MAX[modality] if max_amount is None else max_amount
@@ -271,6 +276,8 @@ def fit(
         "prompt": prompt,
         "kv_cache_dtype": kv_cache_dtype,
     }
+    if descending:
+        settings["descending"] = True
     if modality == "image":
         settings["size"] = list(size)
     if modality == "video":
@@ -298,6 +305,7 @@ def fit(
                     media,
                     limit=limit,
                     exhaustive=exhaustive,
+                    descending=descending,
                     context=context,
                     memory_bytes=memory_bytes,
                     gpu_memory_bytes=(
@@ -370,6 +378,7 @@ def _fit_one(
     gpu_memory_bytes=None,
     weights_dtype=None,
     exhaustive=False,
+    descending=False,
 ) -> FitResult:
     probes: dict[int, FitProbe] = {}
     budget: dict[str, int] = {}
@@ -434,7 +443,8 @@ def _fit_one(
             if start >= limit:
                 raise
             shorter_error = str(error)
-            failed, start = start, start + 1 if exhaustive else min(limit, start * 2)
+            failed = start
+            start = start + 1 if exhaustive or descending else min(limit, start * 2)
     # A non-power-of-two minimum may be the only duration that fits.
     while start - failed > 1:
         middle = (start + failed) // 2
@@ -443,7 +453,11 @@ def _fit_one(
             start = middle
         except _AnalysisError as error:
             failed, shorter_error = middle, str(error)
-    if exhaustive:
+    if descending:
+        # Keep the first probe for diagnostics. A fit at N needs no
+        # lower probes once every amount above N has been ruled out.
+        best = next((n for n in range(limit, start - 1, -1) if probe(n).fits), 0)
+    elif exhaustive:
         # Rounding to a smaller patch grid can bring later durations back
         # under budget. Never treat a failed analysis as a failed budget.
         best = max((n for n in range(start, limit + 1) if probe(n).fits), default=0)
