@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-23
 
 ### Added
 
@@ -33,9 +33,11 @@ behaviour).
   `--weights-dtype`), `fit --gpu-memory 12GiB`, and
   `Analyzer.estimate_gpu_memory`. Activations per prompt token were
   measured per family with `scripts/frame_count_check.py` (Qwen3-VL,
-  Qwen3.5, WeMM-Video, LFM3-Omni, Gemma 4; 2B-class models, RTX 4070):
-  the estimate is within 0.16 GiB of every measured peak. Other families
-  use a fallback factor of 80, rounded up from 77.6.
+  Qwen3.5, WeMM-Video, LFM3-Omni and Gemma 4 on 2B-class models).
+  Estimates were within 0.16 GiB of peak allocation on the 66 completed
+  RTX 4070 video runs used for calibration. Errors can be larger on other
+  inputs, especially long text prompts. Other families use a fallback
+  factor of 80, rounded up from 77.6.
 - `--min-pixels` / `--max-pixels` (`options={"max_pixels": N}`): the
   image pixel range of the Qwen family (Qwen3-VL, Qwen3.5, Qwen4,
   Qwen3-Omni), as the model cards' `min_pixels`/`max_pixels`. Passed as the
@@ -141,8 +143,8 @@ behaviour).
   tokens per video) is larger than the processor's (about 24,576), so long
   videos still count fewer tokens here than there; this is documented, not
   replicated.
-- The lock file (development environment) uses Transformers 5.26.0, the
-  version a fresh install resolves; the dependency range is unchanged. The
+- The development lock file uses Transformers 5.26.0. The dependency
+  range is unchanged, so a fresh install can select a newer version. The
   dev group adds `tiktoken` and `xgrammar` for Qwen4's processor tests. Every
   adapter passes its real-processor tests on 5.26.0. Counts follow the
   installed processor: Qwen3-VL and Qwen3.5 prompts are 2 tokens shorter than

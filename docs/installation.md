@@ -58,10 +58,11 @@ Build the distribution:
 uv build
 ```
 
-Install the built wheel (version 0.10.0) into another uv project:
+From a uv project next to the `mllm-token-visualiser` checkout, install the wheel.
+Adjust the path if your directories differ.
 
 ```bash
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.10.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.11.0-py3-none-any.whl
 ```
 
 ### FFmpeg and video support
