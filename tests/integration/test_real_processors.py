@@ -588,6 +588,10 @@ def test_qwen_fit_video_budget(cap, seconds, per_frame, total, next_total):
     assert result.budget_tokens == 2**30 // 147456
     assert result.max_amount == seconds
     assert result.at_max.frames == 2 * seconds
+    assert result.at_max.effective_fps == 2
+    assert (result.at_max.processed_width, result.at_max.processed_height) == (
+        (1152, 640) if cap else (1280, 704)
+    )
     assert result.at_max.tokens_per_frame == per_frame
     assert result.at_max.total_tokens == total
     assert result.at_max.kv_cache_bytes == total * 147456

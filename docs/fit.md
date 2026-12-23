@@ -8,6 +8,8 @@ Estimate the largest input that fits a context, KV-cache or total GPU memory bud
 
 Check the warnings for each model before comparing budgets. For example, a video-only model can ignore `--soundtrack`. In JSON, `settings.options` records the requested options. Each result lists the options its adapter accepts in `accepted_options` and collects distinct `warnings` from all successful probes.
 
+With `--gpu-memory`, use [`--gpu-margin 512MiB`](kv-cache.md#gpu-headroom) to leave room for runtime overhead. Python uses `gpu_margin_bytes`. This reduces only the GPU budget. You can also reserve a reply in tokens with `--reserve`.
+
 ```bash
 mllm-tokens fit image -m Qwen/Qwen3-Omni-30B-A3B-Instruct --reserve 1024     # images of 1280×720 within the context
 mllm-tokens fit video -m google/gemma-4-e4b-it -m Qwen/Qwen3-VL-8B-Instruct --memory 1GiB
@@ -49,7 +51,7 @@ With Transformers 5.26.0 and the default 1280×720 video at 4 fps, 17 seconds ne
 
 ## Video that "fits" is not always video the model sees
 
-For video, the table shows the frames the model's processor samples at the longest length that fits, the seconds between them, and the video tokens per frame. These matter because a model's processor decides how much of a video it takes, and many take a bounded amount whatever the length. A long video then fits in little memory only because most of it is skipped or shrunk. The output says so in a note:
+For video, each probe records the sampled frames, effective fps and processed dimensions when available. The table shows the frames at the longest length found, the average seconds between them and the video tokens per frame. A long clip may fit because the processor skips or shrinks frames. Use a [video sweep](sweep.md) to compare the changes across durations. Example notes from `fit` follow.
 
 ```text
 ⓘ google/gemma-4-e4b-it: the input stops growing by 8 s (the shortest length tried that reaches it): the model

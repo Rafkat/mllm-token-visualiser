@@ -69,6 +69,16 @@ class SweepPoint:
     frames: int | None = None
     warnings: tuple[str, ...] = ()
     error: str | None = None
+    processed_width: int | None = None
+    processed_height: int | None = None
+    effective_fps: float | None = None
+    tokens_per_frame: float | None = None
+
+    @property
+    def processed_pixels(self) -> int | None:
+        if self.processed_width and self.processed_height:
+            return self.processed_width * self.processed_height
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +103,32 @@ class SweepResult:
             if point.model_id == model_id and point.label == label:
                 return point
         return None
+
+    def video_changes(self) -> list[str]:
+        """First observed reductions per model, in increasing duration order."""
+        notes = []
+        if self.modality != "video":
+            return notes
+        for model in self.models():
+            points = sorted(
+                (p for p in self.points if p.model_id == model and not p.error),
+                key=lambda p: p.x,
+            )
+            for metric, label in (
+                ("processed_pixels", "pixels per frame"),
+                ("effective_fps", "effective fps"),
+            ):
+                known = [p for p in points if getattr(p, metric) is not None]
+                for a, b in zip(known, known[1:], strict=False):
+                    before, after = getattr(a, metric), getattr(b, metric)
+                    if b.x > a.x and after < before and not math.isclose(before, after):
+                        fmt = ",d" if metric == "processed_pixels" else ".6g"
+                        notes.append(
+                            f"{model} · {a.label} → {b.label} · "
+                            f"{label} fell from {before:{fmt}} to {after:{fmt}}"
+                        )
+                        break
+        return notes
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -121,6 +157,13 @@ class SweepResult:
             "frames",
             "error",
         )
+        if self.modality == "video":
+            columns += (
+                "processed_width",
+                "processed_height",
+                "effective_fps",
+                "tokens_per_frame",
+            )
         buffer = io.StringIO()
         writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
         writer.writeheader()
@@ -140,6 +183,8 @@ class SweepResult:
         from mllm_tokens.html_report import _script_json
 
         payload = self.to_dict() | {"models": self.models()}
+        if self.modality == "video":
+            payload["video_changes"] = self.video_changes()
         page_title = title or f"Token growth: {self.modality}"
         template = resources.files("mllm_tokens").joinpath("templates/sweep.html")
         return (
@@ -183,6 +228,8 @@ def sweep(
         raise ValueError(f"modality must be image, video, or audio, not {modality!r}")
     if not models:
         raise ValueError("give at least one model")
+    if modality != "image" and any(not math.isfinite(s) or s <= 0 for s in seconds):
+        raise ValueError("durations must be positive and finite")
 
     if load_analyzer is None:
         from mllm_tokens.analyzer import Analyzer
@@ -220,7 +267,14 @@ def sweep(
                     point = SweepPoint(model_id, modality, **base, error=message)
                 else:
                     point = _analyze_point(
-                        analyzer, model_id, modality, item, base, prompt, kv_cache_dtype
+                        analyzer,
+                        model_id,
+                        modality,
+                        item,
+                        base,
+                        prompt,
+                        kv_cache_dtype,
+                        fps,
                     )
                 points.append(point)
                 if on_point is not None:
@@ -260,7 +314,25 @@ def _make_inputs(modality, folder, sizes, seconds, video_size, fps, soundtrack=F
     return inputs
 
 
-def _analyze_point(analyzer, model_id, modality, item, base, prompt, kv_dtype):
+def video_metrics(report: Any, seconds: float) -> dict[str, Any]:
+    """Sampling and spatial grid for the single video in a sweep or fit probe."""
+    videos = [d for d in getattr(report, "media", ()) if d.modality == "video"]
+    if not videos:
+        return {}
+    metrics = {}
+    if len(videos) == 1:
+        props = videos[0].properties
+        width, height = props.get("processed_width"), props.get("processed_height")
+        if all(isinstance(n, int) and n > 0 for n in (width, height)):
+            metrics.update(processed_width=width, processed_height=height)
+    counts = [d.properties.get("frames_sampled") for d in videos]
+    if all(isinstance(n, int) and n > 0 for n in counts):
+        frames = sum(counts)
+        metrics.update(frames=frames, effective_fps=frames / seconds)
+    return metrics
+
+
+def _analyze_point(analyzer, model_id, modality, item, base, prompt, kv_dtype, fps):
     try:
         report = analyzer.analyze(
             [Message.user(item, Text(prompt))], kv_cache_dtype=kv_dtype
@@ -270,19 +342,21 @@ def _analyze_point(analyzer, model_id, modality, item, base, prompt, kv_dtype):
             model_id, modality, **base, error=f"{type(error).__name__}: {error}"
         )
 
-    frames = None
-    for detail in report.media:
-        value = detail.properties.get("frames_sampled")
-        if isinstance(value, int):
-            frames = value
+    tokens = report.tokens_by_kind()[modality]
+    metrics = {}
+    if modality == "video":
+        # A fractional request is encoded as a whole number of source frames.
+        metrics = video_metrics(report, _video_frames(base["seconds"], fps) / fps)
+        if metrics.get("frames"):
+            metrics["tokens_per_frame"] = tokens / metrics["frames"]
     return SweepPoint(
         model_id,
         modality,
         **base,
-        media_tokens=report.tokens_by_kind()[modality],
+        media_tokens=tokens,
         total_tokens=report.total_tokens,
         kv_cache_bytes=report.kv_cache_bytes,
-        frames=frames,
+        **metrics,
         warnings=tuple(report.warnings),
     )
 
@@ -316,6 +390,10 @@ def make_image(path: Path, width: int, height: int) -> None:
     PILImage.fromarray(pixels).save(path)
 
 
+def _video_frames(seconds: float, fps: int) -> int:
+    return max(1, round(seconds * fps))
+
+
 def make_video(
     path: Path,
     seconds: float,
@@ -332,7 +410,7 @@ def make_video(
 
     if width % 2 or height % 2:
         raise ValueError("video width and height must be even")
-    frames = max(1, round(seconds * fps))
+    frames = _video_frames(seconds, fps)
     base = np.zeros((height, width, 3), dtype=np.uint8)
     base[..., 0] = np.linspace(0, 255, width, dtype=np.uint8)[None, :]
     bar = max(2, width // 16)

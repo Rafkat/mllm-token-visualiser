@@ -90,11 +90,13 @@ class Analyzer:
         new_tokens: int = 0,
         weights_dtype: str | None = None,
         kv_cache_dtype: str = "bfloat16",
+        gpu_margin_bytes: int = 0,
     ) -> Any:
         """Weights + KV cache + activations to run ``prompt`` (a report or a
         token count) and generate ``new_tokens``; a
         ``mllm_tokens.gpu_memory.GpuMemoryEstimate``. Looks up the
-        checkpoint's parameter counts on the Hub (no weights downloaded)."""
+        checkpoint's parameter counts on the Hub (no weights downloaded).
+        The optional margin adds headroom to ``required_bytes`` only."""
         from mllm_tokens.gpu_memory import estimate_gpu_memory
 
         return estimate_gpu_memory(
@@ -103,6 +105,7 @@ class Analyzer:
             new_tokens=new_tokens,
             weights_dtype=weights_dtype,
             kv_cache_dtype=kv_cache_dtype,
+            gpu_margin_bytes=gpu_margin_bytes,
         )
 
     def analyze_prompt(

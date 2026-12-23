@@ -58,6 +58,9 @@ button {
   border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer;
 }
 button:hover { background: var(--hover-wash); }
+.metrics { display: flex; flex-wrap: wrap; gap: 6px; }
+.metrics button[aria-pressed="true"] { border-color: var(--series-1); background: var(--hover-wash); }
+#video-changes p { border-left: 3px solid var(--series-2); padding-left: 10px; margin: 8px 0; overflow-wrap: anywhere; }
 button:focus-visible, svg:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
@@ -110,6 +113,15 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
       <p id="tokens-note"></p>
     </div>
     <div class="chart" id="tokens-chart"></div>
+  </section>
+  <section class="card" aria-labelledby="detail-title" id="video-detail" hidden>
+    <div class="card-head">
+      <h2 id="detail-title">Video detail</h2>
+      <div class="metrics" role="group" aria-label="Video metric"></div>
+    </div>
+    <div id="video-changes"></div>
+    <div class="chart" id="detail-chart"></div>
+    <p class="note" id="detail-note" aria-live="polite"></p>
   </section>
   <section class="card" aria-labelledby="kv-title">
     <div class="card-head">
@@ -179,6 +191,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     .sort((a, b) => a[1] - b[1]);
   const byModel = (model) => labels.map(([label]) => points.find((p) => p.model_id === model && p.label === label));
   const media = data.modality;
+  const resolution = (p) => p.processed_width && p.processed_height
+    ? `${p.processed_width}×${p.processed_height}` : "—";
+  const rate = (n) => n == null ? "—" : String(+n.toPrecision(4));
 
   document.getElementById("title").textContent = `Token growth: ${media}`;
   const settings = data.settings;
@@ -290,13 +305,15 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
       tip.replaceChildren(el("div", { class: "head" }, label),
         ...rows.map(({ s, p }) => {
           const v = p ? value(p) : null;
-          const extra = p && p.frames !== null && media === "video" ? ` (${fmt(p.frames)} frames)` : "";
+          const extra = p && media === "video" ? [
+            p.frames ? `${fmt(p.frames)} frames` : "",
+            p.processed_width ? resolution(p) : ""
+          ].filter(Boolean).map((text) => ` · ${text}`).join("") : "";
           const text = p && p.error ? "error" : v === null || v === undefined ? "—" : valueFormat(raw(p)) + extra;
           return el("div", { class: "row" }, el("span", { class: "line-key", style: `background:${color(s.i)}` }), shortName(s.model), el("span", { class: "v" }, text));
         }));
       tip.hidden = false;
-      const tipW = 260;
-      tip.style.left = `${Math.max(0, Math.min(cx + 12, host.clientWidth - tipW))}px`;
+      tip.style.left = `${Math.max(0, Math.min(cx + 12, host.clientWidth - tip.offsetWidth))}px`;
       tip.style.top = `${top}px`;
     }
     function hide() { tip.hidden = true; cross.setAttribute("visibility", "hidden"); }
@@ -324,6 +341,42 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   const tokensHost = document.getElementById("tokens-chart");
   const kvHost = document.getElementById("kv-chart");
   const tokenAxis = () => ({ scale: 1, format: compact });
+  const detailHost = document.getElementById("detail-chart");
+  const metrics = [
+    ["Pixels per frame", (p) => p.processed_width && p.processed_height
+      ? p.processed_width * p.processed_height : null,
+      "Processed frame area in pixels. Hover or use arrow keys for the exact dimensions. Gaps indicate unavailable dimensions."],
+    ["Effective fps", (p) => p.effective_fps,
+      "Frames processed per second of encoded video. Repeated or padded frames can count more than once."],
+    ["Tokens per frame", (p) => p.tokens_per_frame,
+      "Video positions divided by processed frames. Soundtrack and template tokens are excluded."]
+  ];
+  let selected = metrics.findIndex(([, get]) => points.some((p) => get(p) != null));
+  const controls = document.querySelector("#video-detail .metrics");
+  if (media === "video" && selected >= 0) {
+    document.getElementById("video-detail").hidden = false;
+    for (const change of data.video_changes) {
+      document.getElementById("video-changes").append(el("p", {}, change));
+    }
+    metrics.forEach(([label, get], i) => {
+      if (!points.some((p) => get(p) != null)) return;
+      const button = el("button", {type: "button", "aria-controls": "detail-chart"}, label);
+      button.addEventListener("click", () => { selected = i; drawDetail(); });
+      controls.append(button);
+    });
+  }
+  function drawDetail() {
+    if (media !== "video" || selected < 0) return;
+    const [label, get, note] = metrics[selected];
+    for (const button of controls.children) {
+      button.setAttribute("aria-pressed", String(button.textContent === label));
+    }
+    document.getElementById("detail-note").textContent = note;
+    const axis = selected === 1 ? () => ({scale: 1, format: rate}) : tokenAxis;
+    drawChart(detailHost, get, selected === 0 ? fmt : rate, axis);
+    const plot = detailHost.querySelector("svg");
+    if (plot) plot.setAttribute("aria-label", `${label}. ${plot.getAttribute("aria-label")}`);
+  }
   function byteAxis(max) {
     let k = 0;
     while (k < 3 && max / 1024 ** (k + 1) >= 1) k += 1;
@@ -332,15 +385,18 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   }
   function drawAll() {
     drawChart(tokensHost, (p) => p.media_tokens, fmt, tokenAxis);
+    drawDetail();
     drawChart(kvHost, (p) => p.kv_cache_bytes, formatBytes, byteAxis);
   }
 
-  const columns = ["Model", "Input", `${media} tokens`, ...(media === "video" ? ["Frames"] : []), "Total tokens", "KV cache"];
+  const columns = ["Model", "Input", `${media} tokens`, ...(media === "video" ?
+    ["Processed", "Frames", "Effective fps", "Tokens/frame"] : []), "Total tokens", "KV cache"];
   const head = el("tr", {}, ...columns.map((c, k) => el("th", { class: k > 1 ? "num" : null, scope: "col" }, c)));
   const body = models.flatMap((model) => byModel(model).filter(Boolean).map((p) => el("tr", {},
     el("td", {}, model), el("td", {}, p.label),
     el("td", { class: "num" }, p.error ? "error" : fmt(p.media_tokens)),
-    ...(media === "video" ? [el("td", { class: "num" }, p.frames === null ? "—" : fmt(p.frames))] : []),
+    ...(media === "video" ? [resolution(p), p.frames == null ? "—" : fmt(p.frames),
+      rate(p.effective_fps), rate(p.tokens_per_frame)].map((v) => el("td", { class: "num" }, v)) : []),
     el("td", { class: "num" }, p.error ? "—" : fmt(p.total_tokens)),
     el("td", { class: "num" }, formatBytes(p.kv_cache_bytes)))));
   document.getElementById("points-table").append(el("table", {}, el("thead", {}, head), el("tbody", {}, ...body)));
@@ -369,7 +425,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     toggle.textContent = `Theme: ${initial}`;
   }
   document.getElementById("download-json").addEventListener("click", () => {
-    const { models: _m, ...result } = data;
+    const { models: _m, video_changes: _changes, ...result } = data;
     const blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json" });
     const link = el("a", { href: URL.createObjectURL(blob), download: `token-sweep-${media}.json` });
     document.body.append(link); link.click(); link.remove();

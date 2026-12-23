@@ -56,6 +56,18 @@ DEFAULT_ACTIVATION_VECTORS = 80.0
 ACTIVATION_BYTES = 2  # bfloat16 activations
 
 
+def activation_confidence(calibrated: bool, video_prompt: bool) -> str:
+    """Evidence for the activation factor, without assuming an error bound."""
+    if not calibrated:
+        return "fallback"
+    return "family-calibrated" if video_prompt else "extrapolated"
+
+
+def validate_gpu_margin(gpu_margin_bytes: int) -> None:
+    if type(gpu_margin_bytes) is not int or gpu_margin_bytes < 0:
+        raise ValueError("gpu_margin_bytes must be a non-negative integer")
+
+
 @dataclass(frozen=True, slots=True)
 class GpuMemoryEstimate:
     model_id: str
@@ -67,13 +79,29 @@ class GpuMemoryEstimate:
     activation_vectors_per_token: float
     activation_calibrated: bool
     weights_dtype: str | None = None
+    gpu_margin_bytes: int = 0
+    video_prompt: bool = False
 
     @property
     def total_bytes(self) -> int:
         return self.weights_bytes + self.kv_cache_bytes + self.activation_bytes
 
+    @property
+    def required_bytes(self) -> int:
+        """Planning budget including user-selected headroom."""
+        return self.total_bytes + self.gpu_margin_bytes
+
+    @property
+    def activation_confidence(self) -> str:
+        return activation_confidence(self.activation_calibrated, self.video_prompt)
+
     def to_dict(self) -> dict[str, Any]:
-        return {**asdict(self), "total_bytes": self.total_bytes}
+        return {
+            **asdict(self),
+            "total_bytes": self.total_bytes,
+            "required_bytes": self.required_bytes,
+            "activation_confidence": self.activation_confidence,
+        }
 
 
 def parameter_counts(model_id: str, *, revision: str | None = None) -> dict[str, int]:
@@ -156,10 +184,12 @@ def estimate_gpu_memory(
     weights: int | None = None,
     weights_dtype: str | None = None,
     kv_cache_dtype: str = "bfloat16",
+    gpu_margin_bytes: int = 0,
 ) -> GpuMemoryEstimate:
     """Estimate the GPU memory to run a prompt of ``prompt_tokens`` (a count
     or a ``TokenReport``) and generate ``new_tokens``. ``weights`` (bytes)
     skips the checkpoint lookup."""
+    validate_gpu_margin(gpu_margin_bytes)
     prompt = getattr(prompt_tokens, "total_tokens", prompt_tokens)
     if type(prompt) is not int or prompt < 0:
         raise ValueError("prompt_tokens must be a token count or a TokenReport")
@@ -185,6 +215,8 @@ def estimate_gpu_memory(
         activation_vectors_per_token=activation_vectors(adapter)[0],
         activation_calibrated=calibrated,
         weights_dtype=weights_dtype,
+        gpu_margin_bytes=gpu_margin_bytes,
+        video_prompt=bool(getattr(prompt_tokens, "video_tokens", 0)),
     )
 
 

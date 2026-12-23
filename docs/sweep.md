@@ -24,6 +24,24 @@ for point in result.points:
 result.save_html("video.html")  # or result.to_json(), result.to_csv()
 ```
 
+## What changes as the video gets longer?
+
+```bash
+mllm-tokens sweep video -m Qwen/Qwen3-VL-2B-Instruct --seconds 16,17,18 --video-size 1280x720 --fps 4 -o detail.html
+```
+
+Use the **Video detail** chart to switch between processed pixels per frame, effective fps and video tokens per frame. Hover over the chart or use the arrow keys to inspect a duration. The terminal and HTML highlight the first observed drop in each model's frame area or sampling rate. Missing measurements are skipped. A drop can reflect rounding, padding or a frame limit. The sweep cannot tell whether the model missed an event.
+
+| Duration | Source | Processed | Frames | Effective fps | Video tokens/frame | Video tokens |
+|---|---|---|---:|---:|---:|---:|
+| 16 s | 1280×720 | 1152×640 | 32 | 2 | 360 | 11,520 |
+| 17 s | 1280×720 | 1120×640 | 34 | 2 | 350 | 11,900 |
+| 18 s | 1280×720 | 1088×608 | 36 | 2 | 323 | 11,628 |
+
+With Transformers 5.26.0 the processor shrinks each frame to share a pixel budget across the video. At 18 s the frame area drops enough to offset the two extra frames. See [bounded fit searches](fit.md#when-a-longer-video-uses-fewer-tokens).
+
+Python, JSON and video CSV expose `processed_width`, `processed_height`, `effective_fps` and `tokens_per_frame`. Source dimensions remain in `width` and `height`. Unknown processed sizes stay empty when the adapter lacks a reliable grid. Effective fps divides the processed frame count by the encoded duration, which can differ slightly from the requested duration for fractional seconds. Repeated or padded frames can count more than once. Video tokens per frame average across temporal groups and exclude audio and template tokens. Use `result.video_changes()` for the first observed drops.
+
 Video tokens with defaults (1280×720 at 24 fps; frames sampled in parentheses; processor and config files only, transformers 5.26.0):
 
 | Duration | Qwen3-VL-8B | Qwen3-Omni | Gemma 4 E4B | Gemma 4 12B | MiniCPM-o 4.5 | Nemotron 3 Nano Omni |

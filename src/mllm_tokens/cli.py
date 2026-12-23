@@ -10,6 +10,7 @@ conversation can instead be read from a JSON file with ``--messages``.
 """
 
 import json
+import math
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
@@ -192,6 +193,13 @@ MaxSlicesOpt = Annotated[
         "--max-slice-nums",
         min=1,
         help="MiniCPM-o: most slices per image (processor default 9; 1: none).",
+    ),
+]
+GpuMarginOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--gpu-margin",
+        help="Set aside this much extra GPU memory, e.g. 512MiB (default none).",
     ),
 ]
 WeightsDtypeOpt = Annotated[
@@ -944,7 +952,7 @@ def sweep(
         )
     except ValueError:
         raise typer.BadParameter(f"invalid --seconds {seconds!r}") from None
-    if any(value <= 0 for value in second_list):
+    if any(not math.isfinite(value) or value <= 0 for value in second_list):
         raise typer.BadParameter("durations must be positive", param_hint="--seconds")
 
     def progress(point) -> None:
@@ -986,6 +994,8 @@ def sweep(
             for table in _sweep_tables(result):
                 console.print(table)
                 console.print()
+            for change in result.video_changes():
+                console.print(change, markup=False)
             for point in result.points:
                 if point.error:
                     console.print(
@@ -1029,6 +1039,7 @@ def fit(
             "e.g. 12GiB.",
         ),
     ] = None,
+    gpu_margin: GpuMarginOpt = None,
     weights_dtype: WeightsDtypeOpt = None,
     context: Annotated[
         int | None,
@@ -1102,6 +1113,9 @@ def fit(
         frame_size = parse_size(video_size)
         memory_bytes = parse_bytes(memory) if memory else None
         gpu_bytes = parse_bytes(gpu_memory) if gpu_memory else None
+        margin = parse_bytes(gpu_margin) if gpu_margin is not None else 0
+        if margin and gpu_bytes is None:
+            raise ValueError("--gpu-margin requires --gpu-memory")
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
 
@@ -1124,6 +1138,7 @@ def fit(
         context=context,
         memory_bytes=memory_bytes,
         gpu_memory_bytes=gpu_bytes,
+        gpu_margin_bytes=margin,
         weights_dtype=weights_dtype,
         reserve=reserve,
         size=image_size,
@@ -1176,6 +1191,7 @@ def memory(
         str | None,
         typer.Option("--gpu", help="Compare with this GPU memory, e.g. 12GiB."),
     ] = None,
+    gpu_margin: GpuMarginOpt = None,
     weights_dtype: WeightsDtypeOpt = None,
     output_format: Annotated[
         MemoryFormat | None,
@@ -1205,6 +1221,7 @@ def memory(
 
     try:
         gpu_bytes = parse_bytes(gpu) if gpu else None
+        margin = parse_bytes(gpu_margin) if gpu_margin is not None else 0
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
     messages = build_messages(content, system, messages_file)
@@ -1227,6 +1244,7 @@ def memory(
         estimate = analyzer.estimate_gpu_memory(
             report,
             new_tokens=new_tokens,
+            gpu_margin_bytes=margin,
             weights_dtype=weights_dtype,
             kv_cache_dtype=kv_dtype,
         )
@@ -1256,7 +1274,7 @@ def memory(
             if output:
                 console.file.close()
                 typer.echo(f"Wrote {output}", err=True)
-    if gpu_bytes is not None and estimate.total_bytes > gpu_bytes:
+    if gpu_bytes is not None and estimate.required_bytes > gpu_bytes:
         raise typer.Exit(code=1)
 
 
@@ -1275,6 +1293,33 @@ def _sweep_tables(result) -> list[Table]:
         for label in result.labels():
             table.add_row(
                 label, *(cell(result.point(model, label)) for model in models)
+            )
+        tables.append(table)
+    if kind == "video":
+        settings = result.settings
+        table = Table(
+            title=(
+                f"Video detail · source {settings['width']}×{settings['height']} "
+                f"at {settings['fps']} fps"
+            ),
+            title_justify="left",
+            box=None,
+        )
+        table.add_column("Model", overflow="fold")
+        for column in ("Input", "Processed", "Frames", "Eff. fps", "Tok/frame"):
+            table.add_column(column, justify="right")
+        for p in result.points:
+            if p.error:
+                continue
+            table.add_row(
+                p.model_id,
+                p.label,
+                f"{p.processed_width}×{p.processed_height}"
+                if p.processed_pixels
+                else "—",
+                str(p.frames) if p.frames else "—",
+                f"{p.effective_fps:.4g}" if p.effective_fps is not None else "—",
+                f"{p.tokens_per_frame:.4g}" if p.tokens_per_frame is not None else "—",
             )
         tables.append(table)
     return tables
