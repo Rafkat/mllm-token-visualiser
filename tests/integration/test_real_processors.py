@@ -626,11 +626,20 @@ def test_omni_frame_experiment_matches_analyzer(tmp_path) -> None:
 
 
 def test_mixed_soundtracks_and_standalone_audio(tmp_path) -> None:
+    import av
+
     from mllm_tokens.sweep import make_video
 
     silent, sound = tmp_path / "silent.mp4", tmp_path / "sound.mp4"
     make_video(silent, 3, 320, 240, 8)
     make_video(sound, 6, 320, 240, 8, soundtrack=True)
+    # Decode the mono 16 kHz fixture independently. Some FFmpeg builds
+    # retain 256 samples of AAC padding. In this padded batch that gives
+    # 602 active feature frames instead of 600 and one extra Omni token.
+    with av.open(str(sound)) as container:
+        samples = sum(frame.samples for frame in container.decode(audio=0))
+    assert samples in (96_000, 96_256)
+    track_tokens = 78 if samples == 96_000 else 79
     analyzer = Analyzer.from_pretrained(
         "Qwen/Qwen3-Omni-30B-A3B-Instruct", options={"soundtrack": True}
     )
@@ -638,7 +647,11 @@ def test_mixed_soundtracks_and_standalone_audio(tmp_path) -> None:
         [Message.user(Video(silent), Video(sound), AUDIO, Video(sound), Text("Hi"))]
     )
     audio = [d for d in report.media if d.modality == "audio"]
-    assert [(d.content_index, d.tokens) for d in audio] == [(1, 79), (2, 325), (3, 79)]
+    assert [(d.content_index, d.tokens) for d in audio] == [
+        (1, track_tokens),
+        (2, 325),
+        (3, track_tokens),
+    ]
     assert sum(d.tokens for d in audio) == report.audio_tokens
     assert len(report.warnings) == 1 and "silent.mp4" in report.warnings[0]
 
