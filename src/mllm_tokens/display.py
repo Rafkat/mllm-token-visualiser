@@ -1214,7 +1214,6 @@ def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> Renderable
     if estimate.weights_dtype:
         weights += f", floating point at {estimate.weights_dtype}"
     tokens = estimate.prompt_tokens + estimate.new_tokens
-    calibrated = "measured" if estimate.activation_calibrated else "not measured"
     rows = (
         ("Weights", estimate.weights_bytes, weights),
         ("KV cache", estimate.kv_cache_bytes, f"{tokens:,} positions"),
@@ -1223,18 +1222,23 @@ def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> Renderable
             estimate.activation_bytes,
             f"{estimate.prompt_tokens:,} prompt tokens × "
             f"{estimate.activation_vectors_per_token:g} hidden-size vectors "
-            f"({calibrated} for this family)",
+            f"({estimate.activation_confidence})",
         ),
     )
     for name, value, how in rows:
         table.add_row(name, format_bytes(value), how)
     table.add_row(Text("Total", style="bold"), format_bytes(estimate.total_bytes), "")
+    if estimate.gpu_margin_bytes:
+        table.add_row("GPU margin", format_bytes(estimate.gpu_margin_bytes), "headroom")
+        table.add_row(
+            Text("Required", style="bold"), format_bytes(estimate.required_bytes), ""
+        )
     parts: list[RenderableType] = [
         Rule(Text(f"GPU memory: {estimate.model_id}", style="bold"), align="left"),
         table,
     ]
     if gpu_bytes is not None:
-        left = gpu_bytes - estimate.total_bytes
+        left = gpu_bytes - estimate.required_bytes
         if left >= 0:
             parts.append(
                 Text(f"✓ Fits in {format_bytes(gpu_bytes)}: {format_bytes(left)} left.")
@@ -1250,9 +1254,10 @@ def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> Renderable
         Text(
             "An estimate: the weights are the whole checkpoint (parts a run "
             "does not load, such as a speech decoder, are included); the "
-            "activations are the prefill peak, measured on 2B-class models "
-            "with video prompts (bfloat16, batch 1, SDPA); the CUDA context "
-            "and cached allocator memory add a few hundred MiB.",
+            "activation factors come from video prompts on 2B-class models "
+            "(bfloat16, batch 1, SDPA). Other inputs use extrapolation. "
+            "Families without measurements use a fallback. Leave room for "
+            "the CUDA context and cached allocator memory.",
             style="dim",
         )
     )
@@ -1371,13 +1376,12 @@ def render_fit(report: Any) -> RenderableType:
                 )
             )
         if result.weights_bytes is not None:
-            calibrated = "" if result.activation_calibrated else ", not measured"
             notes.append(
                 Text(
                     f"ⓘ {result.model_id}: GPU budget after "
                     f"{format_bytes(result.weights_bytes)} of weights; "
                     f"activations {format_bytes(result.activation_bytes_per_token)} "
-                    f"per prompt token (estimate{calibrated}).",
+                    f"per prompt token ({result.activation_confidence}).",
                     style="dim",
                 )
             )
@@ -1390,6 +1394,15 @@ def render_fit(report: Any) -> RenderableType:
                 )
             )
 
+    if settings.get("gpu_margin_bytes"):
+        margin = settings["gpu_margin_bytes"]
+        available = max(0, settings["gpu_memory_bytes"] - margin)
+        notes.append(
+            Text(
+                f"GPU margin of {format_bytes(margin)} leaves "
+                f"{format_bytes(available)} for weights, KV cache and activations."
+            )
+        )
     if settings.get("exhaustive"):
         notes.append(Text("Exhaustive search checks each amount through --max."))
     elif video:

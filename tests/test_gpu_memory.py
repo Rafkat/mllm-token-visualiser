@@ -163,6 +163,11 @@ def test_estimate_parts(monkeypatch) -> None:
     assert estimate.kv_cache_bytes == 1_024 * 114_688
     assert estimate.activation_bytes == 1_000 * 28 * 2048 * 2
     assert estimate.activation_calibrated is True
+    assert estimate.activation_confidence == "extrapolated"
+    video = SimpleNamespace(total_tokens=1_000, video_tokens=800)
+    estimate = analyzer.estimate_gpu_memory(video, gpu_margin_bytes=512)
+    assert estimate.activation_confidence == "family-calibrated"
+    assert estimate.required_bytes == estimate.total_bytes + 512
     assert estimate.to_dict()["total_bytes"] == estimate.total_bytes
     with pytest.raises(ValueError, match="token count"):
         estimate_gpu_memory(analyzer, "many", weights=1)
@@ -247,6 +252,85 @@ def test_gpu_reserve_uses_cache_only(monkeypatch, delta, images) -> None:
     assert result.max_amount == images
 
 
+@pytest.mark.parametrize("margin", [-1, 0.1, True])
+def test_invalid_gpu_margins(margin) -> None:
+    with pytest.raises(ValueError, match="gpu_margin_bytes"):
+        estimate_gpu_memory(GpuAnalyzer("toy"), 1, weights=0, gpu_margin_bytes=margin)
+    with pytest.raises(ValueError, match="gpu_margin_bytes"):
+        fit(["toy"], "image", gpu_memory_bytes=1000, gpu_margin_bytes=margin)
+
+
+def test_margin_keeps_peak_and_cache_separate() -> None:
+    analyzer = GpuAnalyzer("toy")
+    analyzer.ACTIVATION_VECTORS_PER_TOKEN = None
+    result = estimate_gpu_memory(
+        analyzer, 10, new_tokens=2, weights=100, gpu_margin_bytes=500
+    )
+    assert result.activation_confidence == "fallback"
+    assert result.to_dict()["activation_confidence"] == "fallback"
+    assert result.total_bytes == 100 + 12 * 10 + 10 * 80 * 4 * 2
+    assert result.required_bytes == result.total_bytes + 500
+    assert result.to_dict()["required_bytes"] == result.required_bytes
+    with pytest.raises(ValueError, match="requires gpu_memory_bytes"):
+        fit(["toy"], "video", gpu_margin_bytes=10)
+
+
+@pytest.mark.parametrize(("margin", "images"), [(100, 2), (101, 1), (20000, 0)])
+def test_gpu_margin_with_reserved_answer(monkeypatch, margin, images) -> None:
+    monkeypatch.setattr(fit_module, "model_weights_bytes", lambda model, dtype: 4000)
+    limit = 4000 + 220 * 16 + 320 * 10 + 100
+    report = fit(
+        ["toy"],
+        "image",
+        size=(32, 32),
+        gpu_memory_bytes=limit,
+        gpu_margin_bytes=margin,
+        reserve=100,
+        load_analyzer=lambda model_id, **_: GpuAnalyzer(model_id),
+    )
+    assert report.results[0].max_amount == images
+    assert report.settings["gpu_memory_bytes"] == limit
+    assert report.settings["gpu_margin_bytes"] == margin
+    assert report.to_dict()["results"][0]["activation_confidence"] == "extrapolated"
+
+
+def test_fit_margin_cli_requires_gpu_budget() -> None:
+    result = CliRunner().invoke(
+        app, ["fit", "video", "-m", "toy", "--gpu-margin", "1GiB"]
+    )
+    assert result.exit_code == 2 and "--gpu-memory" in result.output
+
+
+def test_fit_margin_cli_deducts_headroom(monkeypatch) -> None:
+    monkeypatch.setattr(
+        analyzer_module,
+        "Analyzer",
+        SimpleNamespace(from_pretrained=lambda name, **_: GpuAnalyzer(name)),
+    )
+    monkeypatch.setattr(fit_module, "model_weights_bytes", lambda model, dtype: 4000)
+    runner = CliRunner()
+    args = [
+        "fit",
+        "image",
+        "-m",
+        "toy",
+        "--size",
+        "32",
+        "--gpu-memory",
+        "30000",
+        "--gpu-margin",
+        "2600",
+    ]
+    result = runner.invoke(app, [*args, "-f", "json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["settings"]["gpu_margin_bytes"] == 2600
+    assert data["results"][0]["budget"]["gpu"] == 900
+    assert data["results"][0]["max_amount"] == 8
+    table = runner.invoke(app, args)
+    assert "GPU margin" in table.output and "extrapolated" in table.output
+
+
 def test_memory_command(monkeypatch) -> None:
     adapter = Qwen3VLAdapter("org/m", None, SimpleNamespace(text_config=QWEN3_VL_2B))
 
@@ -281,6 +365,29 @@ def test_memory_command(monkeypatch) -> None:
     assert data["warnings"] == ["soundtrack ignored"]
     assert data["requested_options"] == {"num_frames": 4, "soundtrack": True}
     assert data["accepted_options"] == {"num_frames": 4}
+    assert data["required_bytes"] == data["total_bytes"]
+    assert data["activation_confidence"] == "extrapolated"
+
+    required = data["total_bytes"] + 512 * 2**20
+    for delta, code in ((0, 0), (-1, 1)):
+        with_margin = runner.invoke(
+            app,
+            [
+                *args,
+                "--gpu-margin",
+                "512MiB",
+                "--gpu",
+                str(required + delta),
+                "-f",
+                "json",
+            ],
+        )
+        assert with_margin.exit_code == code, with_margin.output
+        comparison = json.loads(with_margin.output)
+        assert comparison["required_bytes"] == required
+        assert comparison["total_bytes"] == data["total_bytes"]
+    table = runner.invoke(app, [*args, "--gpu-margin", "512MiB"])
+    assert "GPU margin" in table.output and "Required" in table.output
 
     def missing_metadata(model_id):
         raise ValueError(f"{model_id} has no safetensors metadata")

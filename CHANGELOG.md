@@ -9,6 +9,10 @@ behaviour).
 
 ### Added
 
+- `memory` and `fit --gpu-memory` accept `--gpu-margin` for extra GPU
+  headroom. The activation estimate identifies family calibration,
+  extrapolation or fallback. `memory` reports the estimated total and
+  required capacity separately.
 - Video sweeps chart processed frame area, effective fps and tokens per frame.
   Tables highlight the first observed drop in frame area or sampling rate.
   Analysis and fit reports also show effective fps and processed size when known.

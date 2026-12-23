@@ -87,6 +87,29 @@ print(estimate.weights_bytes, estimate.kv_cache_bytes, estimate.activation_bytes
 print(estimate.total_bytes / 2**30, "GiB")
 ```
 
+### GPU headroom
+
+Use `--gpu-margin` to leave space for the CUDA runtime, allocator caching or other work. Choose a margin for your workload. The default is zero.
+
+```bash
+mllm-tokens memory Qwen/Qwen3-VL-2B-Instruct examples/assets/video_sample.mp4 "Describe." --new-tokens 512 --gpu 12GiB --gpu-margin 512MiB
+mllm-tokens fit video -m Qwen/Qwen3-VL-2B-Instruct --gpu-memory 12GiB --gpu-margin 512MiB --reserve 512 --max 20
+```
+
+In Python pass `gpu_margin_bytes=512 * 2**20` to `Analyzer.estimate_gpu_memory` or `fit`. For `memory`, `total_bytes` remains the estimated allocation. The comparison and exit status use `required_bytes = total_bytes + gpu_margin_bytes`. With a GPU limit, equality fits and one byte over returns exit status 1. `fit` deducts the margin once from `gpu_memory_bytes` before computing the token budget. The separate `--reserve` option accounts for answer positions in the context and KV cache.
+
+The `activation_confidence` field identifies the evidence behind the estimate. These labels give no statistical error bounds. A fit without a GPU budget leaves the field empty.
+
+| Label | Basis |
+|---|---|
+| `family-calibrated` | Video input with a factor measured on video prompts from this model family |
+| `extrapolated` | A family's video factor applied to another modality or a bare token count |
+| `fallback` | A common factor for a family without measurements |
+
+For example, on an RTX 3060 with Qwen3-VL-2B-Instruct, batch 1, bfloat16, SDPA and 512 generated tokens, a 12,054-token video prompt peaked at 6,750 MiB versus an estimate of 6,751 MiB. A 15,012-token text prompt peaked at 6,483 MiB versus an estimate of 7,398 MiB. The same factor can overestimate text prompts substantially because they skip the vision encoder.
+
+### Measurements
+
 The activation factors come from `scripts/frame_count_check.py`, which records `torch.cuda.max_memory_allocated` while each model answers video prompts. Of 70 historical attempts, 66 recorded a peak on an RTX 4070 (bfloat16 weights, batch 1, 631–13,161 prompt tokens, Transformers 5.26.0 except WeMM-Video on 5.2.0). Three Gemma 4 generations ran out of memory and one input failed preprocessing. The table shows calibration results on the completed runs. It does not measure accuracy on independent data.
 
 | Model | Weights | Vectors per token | Estimate − measured peak |

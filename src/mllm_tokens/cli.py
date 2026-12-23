@@ -195,6 +195,13 @@ MaxSlicesOpt = Annotated[
         help="MiniCPM-o: most slices per image (processor default 9; 1: none).",
     ),
 ]
+GpuMarginOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--gpu-margin",
+        help="Set aside this much extra GPU memory, e.g. 512MiB (default none).",
+    ),
+]
 WeightsDtypeOpt = Annotated[
     str | None,
     typer.Option(
@@ -1032,6 +1039,7 @@ def fit(
             "e.g. 12GiB.",
         ),
     ] = None,
+    gpu_margin: GpuMarginOpt = None,
     weights_dtype: WeightsDtypeOpt = None,
     context: Annotated[
         int | None,
@@ -1105,6 +1113,9 @@ def fit(
         frame_size = parse_size(video_size)
         memory_bytes = parse_bytes(memory) if memory else None
         gpu_bytes = parse_bytes(gpu_memory) if gpu_memory else None
+        margin = parse_bytes(gpu_margin) if gpu_margin is not None else 0
+        if margin and gpu_bytes is None:
+            raise ValueError("--gpu-margin requires --gpu-memory")
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
 
@@ -1127,6 +1138,7 @@ def fit(
         context=context,
         memory_bytes=memory_bytes,
         gpu_memory_bytes=gpu_bytes,
+        gpu_margin_bytes=margin,
         weights_dtype=weights_dtype,
         reserve=reserve,
         size=image_size,
@@ -1179,6 +1191,7 @@ def memory(
         str | None,
         typer.Option("--gpu", help="Compare with this GPU memory, e.g. 12GiB."),
     ] = None,
+    gpu_margin: GpuMarginOpt = None,
     weights_dtype: WeightsDtypeOpt = None,
     output_format: Annotated[
         MemoryFormat | None,
@@ -1208,6 +1221,7 @@ def memory(
 
     try:
         gpu_bytes = parse_bytes(gpu) if gpu else None
+        margin = parse_bytes(gpu_margin) if gpu_margin is not None else 0
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
     messages = build_messages(content, system, messages_file)
@@ -1230,6 +1244,7 @@ def memory(
         estimate = analyzer.estimate_gpu_memory(
             report,
             new_tokens=new_tokens,
+            gpu_margin_bytes=margin,
             weights_dtype=weights_dtype,
             kv_cache_dtype=kv_dtype,
         )
@@ -1259,7 +1274,7 @@ def memory(
             if output:
                 console.file.close()
                 typer.echo(f"Wrote {output}", err=True)
-    if gpu_bytes is not None and estimate.total_bytes > gpu_bytes:
+    if gpu_bytes is not None and estimate.required_bytes > gpu_bytes:
         raise typer.Exit(code=1)
 
 
