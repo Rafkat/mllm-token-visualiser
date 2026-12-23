@@ -293,6 +293,8 @@ def test_report_views(tmp_path) -> None:
     assert "capped: the input stops growing by 4 s" in output
     assert "one frame every 8.3 s" in output
     assert payload["results"][0]["at_max"]["frames"] == 64
+    assert payload["results"][0]["at_max"]["effective_fps"] == 2
+    assert "2 fps effective" in output
     assert "990 (context − 10)" in output
     assert "32 s" in output and "50 s+" in output
     assert "search limit (50 s) reached" in output

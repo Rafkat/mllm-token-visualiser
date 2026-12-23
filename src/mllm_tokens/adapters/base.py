@@ -793,6 +793,8 @@ def _add_rates(properties: dict[str, Any], tokens: int) -> None:
     frames = properties.get("frames_sampled")
     if isinstance(frames, int) and frames > 0:
         properties["tokens_per_frame"] = round(tokens / frames, 2)
+        if isinstance(duration, int | float) and duration > 0:
+            properties["effective_fps"] = frames / duration
 
 
 def _active_ids(input_ids: Any, attention_mask: Any) -> tuple[int, ...]:

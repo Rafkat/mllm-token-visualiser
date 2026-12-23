@@ -408,6 +408,10 @@ def describe_media(detail: MediaDetail) -> str:
 
     if "frames_sampled" in props:
         parts.append(f"{props['frames_sampled']} frames")
+    if "effective_fps" in props:
+        source = props.get("source_fps")
+        prefix = f"{source:g} → " if source else ""
+        parts.append(f"{prefix}{props['effective_fps']:.4g} fps effective")
 
     if "slices" in props:
         parts.append(f"{props['slices']} slice(s)")
@@ -1321,6 +1325,18 @@ def render_fit(report: Any) -> RenderableType:
                     f"{result.min_amount:,} {unit}; shorter ones fail: "
                     f"{result.shorter_error}",
                     style="dim",
+                )
+            )
+        if video and at_max and at_max.effective_fps is not None:
+            size = (
+                f"{at_max.processed_width}×{at_max.processed_height}, "
+                if at_max.processed_width and at_max.processed_height
+                else ""
+            )
+            notes.append(
+                Text(
+                    f"{result.model_id} at {at_max.amount:,} s uses "
+                    f"{size}{at_max.effective_fps:.4g} fps effective."
                 )
             )
         capped = result.capped_from

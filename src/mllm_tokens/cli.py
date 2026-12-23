@@ -10,6 +10,7 @@ conversation can instead be read from a JSON file with ``--messages``.
 """
 
 import json
+import math
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
@@ -944,7 +945,7 @@ def sweep(
         )
     except ValueError:
         raise typer.BadParameter(f"invalid --seconds {seconds!r}") from None
-    if any(value <= 0 for value in second_list):
+    if any(not math.isfinite(value) or value <= 0 for value in second_list):
         raise typer.BadParameter("durations must be positive", param_hint="--seconds")
 
     def progress(point) -> None:
@@ -986,6 +987,8 @@ def sweep(
             for table in _sweep_tables(result):
                 console.print(table)
                 console.print()
+            for change in result.video_changes():
+                console.print(change, markup=False)
             for point in result.points:
                 if point.error:
                     console.print(
@@ -1275,6 +1278,33 @@ def _sweep_tables(result) -> list[Table]:
         for label in result.labels():
             table.add_row(
                 label, *(cell(result.point(model, label)) for model in models)
+            )
+        tables.append(table)
+    if kind == "video":
+        settings = result.settings
+        table = Table(
+            title=(
+                f"Video detail · source {settings['width']}×{settings['height']} "
+                f"at {settings['fps']} fps"
+            ),
+            title_justify="left",
+            box=None,
+        )
+        table.add_column("Model", overflow="fold")
+        for column in ("Input", "Processed", "Frames", "Eff. fps", "Tok/frame"):
+            table.add_column(column, justify="right")
+        for p in result.points:
+            if p.error:
+                continue
+            table.add_row(
+                p.model_id,
+                p.label,
+                f"{p.processed_width}×{p.processed_height}"
+                if p.processed_pixels
+                else "—",
+                str(p.frames) if p.frames else "—",
+                f"{p.effective_fps:.4g}" if p.effective_fps is not None else "—",
+                f"{p.tokens_per_frame:.4g}" if p.tokens_per_frame is not None else "—",
             )
         tables.append(table)
     return tables

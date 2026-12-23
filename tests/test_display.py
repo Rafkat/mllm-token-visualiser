@@ -190,6 +190,16 @@ def test_describe_media_for_video_and_audio() -> None:
         "25.108 s, 50 frames, 446.07 tok/s, 224 tok/frame, +207 overhead"
     )
     assert describe_media(audio) == "25 s, 8,000 Hz"
+    video.properties.update(
+        source_fps=24,
+        effective_fps=2,
+        width=1280,
+        height=720,
+        processed_width=1088,
+        processed_height=608,
+    )
+    assert "1280×720 → 1088×608" in describe_media(video)
+    assert "24 → 2 fps effective" in describe_media(video)
     assert describe_media(MediaDetail(0, 0, "user", "image", "x.jpg", 1)) == "x.jpg"
 
 

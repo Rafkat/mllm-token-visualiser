@@ -9,6 +9,9 @@ behaviour).
 
 ### Added
 
+- Video sweeps chart processed frame area, effective fps and tokens per frame.
+  Tables highlight the first observed drop in frame area or sampling rate.
+  Analysis and fit reports also show effective fps and processed size when known.
 - `fit --exhaustive --max N` (Python `exhaustive=True, max_amount=N`) checks
   every amount through the limit. This catches longer videos that fit again
   after the processor reduces frame resolution. The default fast search

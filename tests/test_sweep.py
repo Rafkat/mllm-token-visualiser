@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import wave
+from dataclasses import replace
 
 import pytest
 from typer.testing import CliRunner
@@ -145,6 +146,66 @@ def test_video_sweep_records_frames_and_settings() -> None:
         "height": 24,
         "fps": 4,
     }
+    assert result.points[0].tokens_per_frame == 10
+    assert result.points[0].effective_fps == 4
+    assert result.points[0].processed_width is None
+
+
+def test_video_sweep_tracks_changes_across_sizes_and_errors() -> None:
+    class Rounded(FakeAnalyzer):
+        def analyze(self, messages, **options):
+            report = super().analyze(messages, **options)
+            video = report.media[0]
+            frames = video.properties["frames_sampled"]
+            if frames == 8:
+                raise ValueError("input failed")
+            video.properties.update(
+                processed_width=32 if frames == 4 else 16,
+                processed_height=16,
+                frames_sampled=4,
+            )
+            # Soundtrack properties must never replace video metrics.
+            audio = replace(video, modality="audio", properties={"frames_sampled": 99})
+            return replace(report, media=(video, audio))
+
+    result = sweep(
+        ["org/a", "broken/model"],
+        "video",
+        seconds=[4, 2, 1],
+        video_size=(32, 24),
+        fps=4,
+        load_analyzer=Rounded.from_pretrained,
+    )
+    point = result.points[0]
+    assert point.effective_fps == 1
+    assert point.tokens_per_frame == 40
+    assert (point.processed_width, point.processed_height) == (16, 16)
+    assert result.points[1].error and result.points[1].effective_fps is None
+    assert result.video_changes() == [
+        "org/a · 1 s → 4 s · pixels per frame fell from 512 to 256",
+        "org/a · 1 s → 4 s · effective fps fell from 4 to 1",
+    ]
+    assert json.loads(result.to_json())["points"][0]["tokens_per_frame"] == 40
+    rows = list(csv.DictReader(io.StringIO(result.to_csv())))
+    assert rows[0]["processed_width"] == "16" and rows[1]["effective_fps"] == ""
+    page = result.to_html()
+    assert 'id="detail-chart"' in page and '"processed_width": 16' in page
+    assert "pixels per frame fell from 512 to 256" in page
+
+
+def test_fractional_duration_uses_encoded_frames() -> None:
+    result = sweep(
+        ["org/a"],
+        "video",
+        seconds=[0.1, 0.6],
+        video_size=(32, 24),
+        fps=4,
+        load_analyzer=FakeAnalyzer.from_pretrained,
+    )
+    assert [p.effective_fps for p in result.points] == [4, 4]
+    assert result.video_changes() == []
+    with pytest.raises(ValueError, match="durations"):
+        sweep(["org/a"], "video", seconds=[float("nan")])
 
 
 def test_failures_become_error_points_and_others_continue() -> None:
@@ -217,6 +278,27 @@ def test_cli_sweep_table(fake_analyzer) -> None:
     assert "KV cache (est.), whole prompt" in result.output
     assert "64×64" in result.output and "16" in result.output
     assert "Error: broken/model, 32×32: ValueError" in result.output
+
+
+def test_cli_sweep_video_detail(fake_analyzer) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "sweep",
+            "video",
+            "-m",
+            "org/a",
+            "--seconds",
+            "1",
+            "--video-size",
+            "32x24",
+            "--fps",
+            "4",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Video detail · source 32×24 at 4 fps" in result.output
+    assert "Tok/frame" in result.output
 
 
 def test_cli_sweep_html_from_suffix(fake_analyzer, tmp_path) -> None:

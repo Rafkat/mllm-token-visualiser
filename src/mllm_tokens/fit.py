@@ -35,6 +35,7 @@ from mllm_tokens.sweep import (
     make_audio,
     make_image,
     make_video,
+    video_metrics,
 )
 
 FitModality = Literal["image", "video", "audio"]
@@ -71,6 +72,9 @@ class FitProbe:
     kv_cache_bytes: int | None
     fits: bool
     frames: int | None = None
+    processed_width: int | None = None
+    processed_height: int | None = None
+    effective_fps: float | None = None
 
     @property
     def seconds_per_frame(self) -> float | None:
@@ -392,7 +396,7 @@ def _fit_one(
             report.tokens_by_kind()[modality],
             report.kv_cache_bytes,
             total <= state["budget"],
-            _frames(report) if modality == "video" else None,
+            **(video_metrics(report, amount) if modality == "video" else {}),
         )
         probes[amount] = result
         if on_probe is not None:
@@ -572,18 +576,6 @@ def _most_tokens(cost: Callable[[int], int], limit: int) -> int:
         else:
             high = middle
     return low
-
-
-def _frames(report: Any) -> int | None:
-    """Video frames sampled across the report's media, if the adapter says."""
-    counts = [
-        detail.properties.get("frames_sampled")
-        for detail in getattr(report, "media", ())
-        if detail.modality == "video"
-    ]
-    if not counts or not all(isinstance(n, int) for n in counts):
-        return None
-    return sum(counts)
 
 
 class _AnalysisError(Exception):
