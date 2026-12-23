@@ -656,6 +656,7 @@ def test_mixed_soundtracks_and_standalone_audio(tmp_path) -> None:
     assert len(report.warnings) == 1 and "silent.mp4" in report.warnings[0]
 
 
+@pytest.mark.filterwarnings("error:__array__ implementation:DeprecationWarning")
 def test_omni_batched_soundtracks_follow_the_feature_mask(tmp_path) -> None:
     from mllm_tokens.media import load_soundtrack
     from mllm_tokens.sweep import make_audio, make_video

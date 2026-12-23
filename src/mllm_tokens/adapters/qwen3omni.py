@@ -149,6 +149,25 @@ class Qwen3OmniAdapter(QwenAdapter):
             extra = {**extra, "audio_from_video_indices": resolved_slots}
             return images, videos, resolved_audio, extra
 
+        # Transformers 5.26/5.27 call np.arange on scalar PyTorch tensors
+        # while interleaving. Convert only the small integer metadata on
+        # this copy. Keep the original features and their tensors intact.
+        interleave = getattr(processor, "replace_video_with_audio_token", None)
+        if callable(interleave):
+
+            def with_lengths(video_inputs, video_idx, audio_inputs, audio_idx, **kw):
+                video = dict(video_inputs)
+                audio = dict(audio_inputs)
+                for data, key in (
+                    (video, "video_grid_thw"),
+                    (audio, "num_audio_tokens"),
+                ):
+                    if hasattr(data[key], "tolist"):
+                        data[key] = data[key].tolist()
+                return interleave(video, video_idx, audio, audio_idx, **kw)
+
+            processor.replace_video_with_audio_token = with_lengths
+
         processor._multimodal_inputs_from_conversations = with_soundtracks
         return processor.apply_chat_template(
             normalized_messages,

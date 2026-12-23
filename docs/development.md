@@ -113,6 +113,15 @@ Verify the public import:
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 
+## Reproducible release builds
+
+Run `bash scripts/build_release.sh` from a clean checkout of the intended
+commit on Linux. It builds twice with the same PEP 517 backend, checks
+the distribution bytes and prints the SHA-256 manifest. The destination
+defaults to `dist` and must be new. Pass a different destination as the
+first argument to keep earlier builds intact. Publish the exact checked
+pair to both indexes. Verify the uploaded files against `SHA256SUMS`.
+
 ## Testing the wheel externally
 
 After running `uv build`, start in the directory that contains the

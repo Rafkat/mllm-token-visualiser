@@ -417,7 +417,8 @@ def make_video(
 
     with av.open(str(path), "w") as container:
         stream = container.add_stream("mpeg4", rate=fps)
-        stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        codec = stream.codec_context
+        codec.width, codec.height, codec.pix_fmt = width, height, "yuv420p"
         sound = (
             container.add_stream("aac", rate=AUDIO_SAMPLE_RATE, layout="mono")
             if soundtrack

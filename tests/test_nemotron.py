@@ -215,7 +215,8 @@ def write_test_video(path, *, fps: int, frames: int) -> None:
     av = pytest.importorskip("av")
     with av.open(str(path), "w") as container:
         stream = container.add_stream("mpeg4", rate=fps)
-        stream.width, stream.height, stream.pix_fmt = 32, 32, "yuv420p"
+        codec = stream.codec_context
+        codec.width, codec.height, codec.pix_fmt = 32, 32, "yuv420p"
         for _ in range(frames):
             frame = av.VideoFrame.from_ndarray(
                 np.zeros((32, 32, 3), dtype=np.uint8), format="rgb24"
