@@ -92,6 +92,13 @@ stay visible and unranked. JSON uses zero-based indices into `choices` and
 a null `recommended_index` when no setting can be ranked. Inspect warnings
 for ignored sampling options. The CLI exits with status 1 if no prompt fits.
 
+Choose the priority to suit the task. In a single eight-second digit recall
+check with Qwen3-VL-2B-Instruct, 224×224 at 2 fps recovered six digits in
+order for 503 prompt tokens. At 448×448 and 1 fps it recovered three for
+863 tokens. Both fit a 1,200-token budget. This example used eight large
+digits, one per second. A task involving small lettering may benefit from
+a different trade-off.
+
 ## Video that "fits" is not always video the model sees
 
 For video, each probe records the sampled frames, effective fps and processed dimensions when available. The table shows the frames at the longest length found, the average seconds between them and the video tokens per frame. A long clip may fit because the processor skips or shrinks frames. Use a [video sweep](sweep.md) to compare the changes across durations. Example notes from `fit` follow.

@@ -715,7 +715,49 @@ def stream(
         )
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
+    _emit_stream(timeline, output, output_format, rows)
 
+
+@app.command("stream-trace")
+def stream_trace(
+    trace: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    cache_model: Annotated[
+        str | None, typer.Option("--cache-model", help="Apply this model's KV layout.")
+    ] = None,
+    trust_remote_code: RemoteCodeOpt = False,
+    output_format: Annotated[TurnsFormat | None, typer.Option("--format", "-f")] = None,
+    output: OutputOpt = None,
+    rows: Annotated[int, typer.Option("--rows", min=4)] = 24,
+) -> None:
+    """Replay JSON token counts with separate language and audio outputs."""
+    from mllm_tokens.streaming import replay_stream
+
+    try:
+        data = json.loads(trace.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("the trace must be a JSON object")
+        timeline = replay_stream(**data)
+        if cache_model:
+            from mllm_tokens.analyzer import Analyzer
+
+            if (
+                cache_model != timeline.model_id
+                or timeline.kv_cache_bytes_per_token is not None
+            ):
+                raise ValueError(
+                    "--cache-model must match model_id and excludes a fixed stride"
+                )
+            timeline = timeline.with_cache(
+                Analyzer.from_pretrained(
+                    cache_model, trust_remote_code=trust_remote_code
+                )
+            )
+    except (OSError, ValueError, TypeError) as error:
+        raise typer.BadParameter(str(error)) from None
+    _emit_stream(timeline, output, output_format, rows)
+
+
+def _emit_stream(timeline, output, output_format, rows):
     suffix = output.suffix.lower() if output else ""
     fmt = output_format or {
         ".json": TurnsFormat.json,

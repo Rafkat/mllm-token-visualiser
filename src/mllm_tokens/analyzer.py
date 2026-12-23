@@ -20,6 +20,11 @@ class Analyzer:
     def __init__(self, adapter) -> None:
         self._adapter = adapter
 
+    @property
+    def model_id(self) -> str:
+        """Model identifier or checkpoint path used by the active adapter."""
+        return self._adapter.model_id
+
     @classmethod
     def from_pretrained(
         cls,

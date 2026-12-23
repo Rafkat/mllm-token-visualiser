@@ -222,10 +222,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   const KIND_COLORS = { image: "var(--kind-image)", audio: "var(--kind-audio)", text: "var(--kind-text)", template: "var(--kind-template)", generated: "var(--series-7)" };
   const UNIT_KINDS = ["image", "audio", "text", "template", "generated"];
   const perToken = data.kv_cache_bytes_per_token;
-  const textOnly = !st.video && !st.audio;
+  const textOnly = !st.trace && !st.video && !st.audio;
 
-  document.getElementById("title").textContent = `${data.model_id} · duplex streaming`;
-  const inputs = [st.video ? `${st.frames_per_unit} frame/s at ${st.frame_size[0]}×${st.frame_size[1]}` : null, st.audio ? "audio" : null, Object.keys(st.text || {}).length ? `text in ${Object.keys(st.text).length} s` : null].filter(Boolean).join(" + ");
+  document.getElementById("title").textContent = `${data.model_id} · ${st.trace ? "stream trace" : "duplex streaming"}`;
+  const inputs = st.trace ? "recorded counts" : [st.video ? `${st.frames_per_unit} frame/s at ${st.frame_size[0]}×${st.frame_size[1]}` : null, st.audio ? "audio" : null, Object.keys(st.text || {}).length ? `text in ${Object.keys(st.text).length} s` : null].filter(Boolean).join(" + ");
   const windowText = st.window === "basic" ? `basic window ${fmt(st.high_tokens)} → ${fmt(st.low_tokens)} tokens`
     : st.window === "context" ? `context window, ${st.max_units} units` : "no sliding window";
   document.getElementById("subtitle").textContent = `${+st.seconds.toFixed(2)} s · ${inputs} · ${windowText} · KV cache ${data.kv_cache_dtype}`;
@@ -233,10 +233,14 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     el("div", { class: "label" }, name), el("div", { class: "value" }, value), note ? el("div", { class: "note" }, note) : null);
   const tiles = document.getElementById("tiles");
   tiles.append(tile("Peak cache", fmt(s.peak_tokens), `tokens · ${formatBytes(s.peak_kv_cache_bytes)}`, true));
-  if (textOnly) tiles.append(tile("Text units", fmt(data.units.length), `${fmt(data.units.reduce((n, u) => n + u.tokens.text, 0))} text tokens sent`));
+  tiles.append(tile("LLM input", fmt(s.input_tokens), "including the system prompt"));
+  tiles.append(tile("LLM output", fmt(s.generated_text_tokens) + " text", fmt(s.generated_control_tokens) + " control positions"));
+  tiles.append(tile("Audio output", s.generated_audio_tokens === null ? "Unknown" : fmt(s.generated_audio_tokens), "separate decoder · excluded from LLM cache"));
+  if (st.trace) tiles.append(tile("Recorded units", fmt(data.units.length), "one second each"));
+  else if (textOnly) tiles.append(tile("Text units", fmt(data.units.length), `${fmt(data.units.reduce((n, u) => n + u.tokens.text, 0))} text tokens sent`));
   else tiles.append(tile("Per second", s.listening_tokens_per_second ? fmt(s.listening_tokens_per_second) : "—",
     s.speaking_tokens_per_second ? `listening; ${fmt(s.speaking_tokens_per_second)} speaking` : "tokens while listening"));
-  tiles.append(tile("System prompt", fmt(data.system_tokens), st.system_parts.ref_audio ? `incl. ${fmt(st.system_parts.ref_audio)} reference-voice tokens` : "kept by every window"));
+  tiles.append(tile("System prompt", fmt(data.system_tokens), st.system_parts?.ref_audio ? `incl. ${fmt(st.system_parts.ref_audio)} reference-voice tokens` : "kept by every window"));
   tiles.append(tile("Evicted", fmt(s.evicted_tokens), `${fmt(s.window_events)} window steps`));
   tiles.append(tile("Context limit", data.max_position_embeddings ? fmt(data.max_position_embeddings) : "—",
     s.over_context_at_second !== null ? `exceeded at ${fmt(s.over_context_at_second)} s` : "not reached"));
@@ -246,7 +250,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
     host.replaceChildren();
     const refs = [];
     if (st.window === "basic") refs.push({ value: st.high_tokens, label: "high watermark" }, { value: st.low_tokens, label: "low watermark" });
-    const maxCache = Math.max(...units.map((u) => u.peak_tokens), data.system_tokens);
+    const maxCache = units.reduce((peak, u) => Math.max(peak, u.peak_tokens), data.system_tokens);
     if (data.max_position_embeddings && data.max_position_embeddings <= maxCache * 1.5) refs.push({ value: data.max_position_embeddings, label: "context limit" });
     const yTop = Math.max(maxCache, ...refs.map((r) => r.value));
     const width = Math.max(360, host.clientWidth);
@@ -279,7 +283,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
       d += `L${xs(u.index).toFixed(1)},${ys(level).toFixed(1)}`;
       d += `L${xs(u.index + 1).toFixed(1)},${ys(u.peak_tokens).toFixed(1)}`;
       level = u.cache_tokens;
-      if (u.evicted_tokens) d += `L${xs(u.index + 1).toFixed(1)},${ys(u.cache_tokens).toFixed(1)}`;
+      if (u.evicted_units) d += `L${xs(u.index + 1).toFixed(1)},${ys(u.cache_tokens).toFixed(1)}`;
     }
     root.append(svg("path", { d, fill: "none", stroke: "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round" }));
     for (const u of units.filter((x) => x.speaking)) {
@@ -306,6 +310,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
         el("div", { class: "row" }, "KV cache", el("span", { class: "v" }, formatBytes(u.kv_cache_bytes))),
         el("div", { class: "row" }, "units in cache", el("span", { class: "v" }, fmt(u.units_in_cache))),
         el("div", { class: "row" }, "this unit", el("span", { class: "v" }, `+${fmt(u.unit_tokens)}`)),
+        el("div", { class: "row" }, "LLM output", el("span", { class: "v" }, fmt(u.generated_text_tokens) + " text · " + fmt(u.generated_control_tokens) + " control")),
+        u.generated_audio_tokens === null ? null : el("div", { class: "row" }, "codec output", el("span", { class: "v" }, fmt(u.generated_audio_tokens))),
         u.tokens.text ? el("div", { class: "row" }, "text sent", el("span", { class: "v" }, fmt(u.tokens.text))) : null,
         u.evicted_tokens ? el("div", { class: "row" }, `window dropped ${fmt(u.evicted_units)} units`, el("span", { class: "v" }, `−${fmt(u.evicted_tokens)}`)) : null,
         u.previous_tokens ? el("div", { class: "row" }, "previous block", el("span", { class: "v" }, fmt(u.previous_tokens))) : null,
@@ -348,9 +354,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
   // Typical units.
   // A steady unit: not the first and, unless every unit has text, without text.
-  const plain = textOnly ? units : units.filter((u) => !u.tokens.text);
+  const plain = textOnly || st.trace ? units : units.filter((u) => !u.tokens.text);
   const typical = [plain.find((u, i) => i > 0 && !u.speaking) || plain.find((u) => !u.speaking), plain.find((u) => u.speaking)].filter(Boolean);
-  const largest = Math.max(...typical.map((u) => u.unit_tokens));
+  const largest = Math.max(1, ...typical.map((u) => u.unit_tokens));
   const rows = el("div", { class: "units" });
   for (const u of typical) {
     const present = UNIT_KINDS.filter((k) => u.tokens[k] > 0);
@@ -368,6 +374,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   const cols = [
     ["Second", (u) => fmt(u.index), true], ["State", (u) => u.speaking ? "speak" : "listen"],
     ...UNIT_KINDS.map((k) => [k, (u) => fmt(u.tokens[k] || 0), true]),
+    ["Text out", (u) => fmt(u.generated_text_tokens), true],
+    ["Control", (u) => fmt(u.generated_control_tokens), true],
+    ["Codec out", (u) => u.generated_audio_tokens === null ? "—" : fmt(u.generated_audio_tokens), true],
     ["Unit", (u) => fmt(u.unit_tokens), true], ["Peak", (u) => fmt(u.peak_tokens), true],
     ["Cache", (u) => fmt(u.cache_tokens), true], ["Units", (u) => fmt(u.units_in_cache), true],
     ["Evicted", (u) => u.evicted_tokens ? fmt(u.evicted_tokens) : "", true],

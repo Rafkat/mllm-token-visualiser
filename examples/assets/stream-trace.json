@@ -1,0 +1,12 @@
+{
+  "model_id": "Qwen/Qwen3-VL-8B-Instruct",
+  "system_tokens": 12,
+  "window": "context",
+  "max_units": 2,
+  "previous_marker_tokens": 3,
+  "units": [
+    {"image": 128, "text": 4, "template": 8, "generated_text": 10, "generated_control": 2, "generated_audio": 50},
+    {"image": 128, "template": 6, "generated_control": 1, "generated_audio": 0},
+    {"image": 128, "template": 6, "generated_text": 5, "generated_control": 2, "generated_audio": 25}
+  ]
+}
