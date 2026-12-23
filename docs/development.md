@@ -115,14 +115,16 @@ uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 
 ## Testing the wheel externally
 
-Create a separate project so the test cannot accidentally import the source tree:
+After running `uv build`, start in the directory that contains the
+`mllm-token-visualiser` checkout. Create a sibling project so the test
+imports the installed wheel.
 
 ```bash
 mkdir test_project
 cd test_project
 uv init
 uv python pin 3.12
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.10.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.11.0-py3-none-any.whl
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 
