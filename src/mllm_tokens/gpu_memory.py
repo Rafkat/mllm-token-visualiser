@@ -88,6 +88,7 @@ class GpuMemoryEstimate:
     video_prompt: bool = False
     fixed_state_bytes: int | None = None
     activation_overhead_bytes: int = 0
+    text_calibrated: bool = False
 
     @property
     def total_bytes(self) -> int:
@@ -105,7 +106,7 @@ class GpuMemoryEstimate:
 
     @property
     def activation_confidence(self) -> str:
-        if self.activation_overhead_bytes:
+        if self.text_calibrated:
             return "text-calibrated"
         return activation_confidence(self.activation_calibrated, self.video_prompt)
 
@@ -222,18 +223,40 @@ def fixed_state_bytes(analyzer: Any) -> int | None:
     return layers.count("linear_attention") * (conv + recurrent)
 
 
-# Text-only prefill on RTX 3060, batch one, bfloat16 SDPA. Each entry
-# gives the slope in hidden-size vectors and fixed overhead in MiB.
+# BF16 text prefill, batch one on RTX 3060. Key by decoder layout, then
+# limit each fit to the longest input tested for that checkpoint.
+# Values are hidden-size vectors per token, overhead MiB and prompt limit.
 _TEXT_PROFILES = {
-    ("qwen3_vl_text", 28, 16, 8, 128, 151936): (14.0, 16),
-    ("qwen3_5_text", 24, 8, 2, 256, 248320): (30.0, 24),
+    ("qwen3_vl_text", 2048, 6144, 28, 16, 8, 128, 151936): (14.0, 16, 15_016),
+    ("qwen3_5_text", 2048, 6144, 24, 8, 2, 256, 248320): (30.0, 24, 15_016),
+    ("lfm3", 2048, 7680, 24, 16, 4, 128, 128000): (20.0, 16, 6155),
 }
+
+
+def _gemma_e2b(cfg):
+    """Gemma has different head dimensions for sliding and full attention."""
+    from mllm_tokens.adapters.gemma4 import gemma4_kv_layers
+
+    if (
+        getattr(cfg, "hidden_size", None) != 1536
+        or getattr(cfg, "num_hidden_layers", None) != 35
+        or getattr(cfg, "intermediate_size", None) != 6144
+        or getattr(cfg, "vocab_size", None) != 262144
+        or getattr(cfg, "num_attention_heads", None) != 8
+        or len(getattr(cfg, "layer_types", ()) or ()) != 35
+    ):
+        return False
+    return all(
+        layer.num_key_value_heads == 1
+        and layer.shared == (i >= 15)
+        and (layer.window, layer.head_dim)
+        == ((None, 512) if i % 5 == 4 else (512, 256))
+        for i, layer in enumerate(gemma4_kv_layers(cfg, 2))
+    )
 
 
 def _text_profile(adapter, report, weights_dtype, kv_cache_dtype):
     if weights_dtype not in (None, "bfloat16") or kv_cache_dtype != "bfloat16":
-        return None
-    if not 0 < getattr(report, "total_tokens", 0) <= 15_016:
         return None
     if any(
         getattr(report, f"{kind}_tokens", None) != 0
@@ -241,15 +264,19 @@ def _text_profile(adapter, report, weights_dtype, kv_cache_dtype):
     ):
         return None
     cfg = adapter._kv_cache_config()
-    if (
-        getattr(cfg, "hidden_size", None) != 2048
-        or getattr(cfg, "intermediate_size", None) != 6144
-    ):
+    model_type = getattr(cfg, "model_type", None)
+    if model_type == "gemma4_text":
+        if 0 < getattr(report, "total_tokens", 0) <= 5049 and _gemma_e2b(cfg):
+            return 35.0, 0
+        return None
+    if model_type not in {"qwen3_vl_text", "qwen3_5_text", "lfm3"}:
         return None
     layout = tuple(
         getattr(cfg, field, None)
         for field in (
             "model_type",
+            "hidden_size",
+            "intermediate_size",
             "num_hidden_layers",
             "num_attention_heads",
             "num_key_value_heads",
@@ -257,9 +284,21 @@ def _text_profile(adapter, report, weights_dtype, kv_cache_dtype):
             "vocab_size",
         )
     )
-    if layout[0] == "qwen3_5_text" and fixed_state_bytes(adapter) != 19_759_104:
+    profile = _TEXT_PROFILES.get(layout)
+    if profile is None:
         return None
-    return _TEXT_PROFILES.get(layout)
+    if layout[0] == "qwen3_5_text":
+        if fixed_state_bytes(adapter) != 19_759_104:
+            return None
+        # Same text layout, different checkpoint and generation implementation.
+        from mllm_tokens.adapters.wemm import WeMMVideoAdapter
+
+        if isinstance(adapter, WeMMVideoAdapter):
+            profile = (26.0, 34, 6156)
+    vectors, overhead, limit = profile
+    if 0 < getattr(report, "total_tokens", 0) <= limit:
+        return vectors, overhead
+    return None
 
 
 def estimate_gpu_memory(
@@ -296,7 +335,9 @@ def estimate_gpu_memory(
     profile = _text_profile(adapter, prompt_tokens, weights_dtype, kv_cache_dtype)
     if profile:
         vectors, mib = profile
-        per_token = round(vectors * 2048 * ACTIVATION_BYTES)
+        per_token = round(
+            vectors * adapter._kv_cache_config().hidden_size * ACTIVATION_BYTES
+        )
         overhead = mib * 2**20
         calibrated = True
     return GpuMemoryEstimate(
@@ -307,6 +348,7 @@ def estimate_gpu_memory(
         kv_cache_bytes=int(kv),
         activation_bytes=per_token * prompt + overhead,
         activation_overhead_bytes=overhead,
+        text_calibrated=profile is not None,
         fixed_state_bytes=fixed_state_bytes(adapter) if prompt or new_tokens else None,
         activation_vectors_per_token=vectors,
         activation_calibrated=calibrated,

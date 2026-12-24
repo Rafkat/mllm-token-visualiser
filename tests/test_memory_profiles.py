@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mllm_tokens.adapters.wemm import WeMMVideoAdapter
 from mllm_tokens.fit import _gpu_budget
 from mllm_tokens.gpu_memory import estimate_gpu_memory, fixed_state_bytes
 
@@ -70,3 +71,59 @@ def test_recurrent_state_once_in_both_budgets(monkeypatch):
         assert budget["fixed_state_bytes"] == 19_759_104
     del model._kv_cache_config().linear_conv_kernel_dim
     assert fixed_state_bytes(model) is None
+
+
+@pytest.mark.parametrize(
+    "layout,limit,bytes_per_token,overhead_mib",
+    [
+        (("lfm3", 2048, 7680, 24, 16, 4, 128, 128000), 6155, 81920, 16),
+        (("gemma4_text", 1536, 6144, 35, 8, 1, 256, 262144), 5049, 107520, 0),
+        (None, 6156, 106496, 34),
+    ],
+)
+def test_text_profiles_are_bounded(layout, limit, bytes_per_token, overhead_mib):
+    model = analyzer(layout is None)
+    cfg = model._kv_cache_config()
+    if layout is None:
+        # Distinguish WeMM from the regular Qwen3.5 text decoder.
+        model._adapter = WeMMVideoAdapter("toy", None, SimpleNamespace(text_config=cfg))
+    else:
+        (
+            cfg.model_type,
+            cfg.hidden_size,
+            cfg.intermediate_size,
+            cfg.num_hidden_layers,
+            cfg.num_attention_heads,
+            cfg.num_key_value_heads,
+            cfg.head_dim,
+            cfg.vocab_size,
+        ) = layout
+        if cfg.model_type == "gemma4_text":
+            cfg.layer_types = (["sliding_attention"] * 4 + ["full_attention"]) * 7
+            cfg.num_kv_shared_layers = 20
+            cfg.sliding_window = 512
+            del cfg.head_dim
+            cfg.per_layer_config = [
+                SimpleNamespace(head_dim=dim, num_key_value_heads=1)
+                for dim in [256, 256, 256, 256, 512] * 7
+            ]
+    report = SimpleNamespace(
+        total_tokens=limit, video_tokens=0, image_tokens=0, audio_tokens=0
+    )
+    estimate = estimate_gpu_memory(model, report, weights=10)
+    assert estimate.activation_confidence == "text-calibrated"
+    assert estimate.activation_bytes == bytes_per_token * limit + overhead_mib * 2**20
+    for options in ({"weights_dtype": "float32"}, {"kv_cache_dtype": "float16"}):
+        assert not estimate_gpu_memory(
+            model, report, weights=10, **options
+        ).text_calibrated
+    for key, value in (
+        ("total_tokens", limit + 1),
+        ("audio_tokens", 1),
+        ("image_tokens", 1),
+        ("video_tokens", 1),
+    ):
+        other = SimpleNamespace(**(vars(report) | {key: value}))
+        assert not estimate_gpu_memory(model, other, weights=10).text_calibrated
+    cfg.vocab_size += 1
+    assert not estimate_gpu_memory(model, report, weights=10).text_calibrated

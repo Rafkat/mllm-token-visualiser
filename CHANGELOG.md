@@ -20,8 +20,8 @@ behaviour).
 ### Changed
 
 - GPU budgets include known Qwen3.5 recurrent state. Text-only BF16
-  estimates use separate measurements for two Qwen 2B layouts up to
-  15,016 prompt tokens. Keep a margin for workload differences.
+  estimates use separate measurements for Qwen3-VL-2B, Qwen3.5-2B,
+  LFM3-Omni-2B, WeMM-Video-2B and Gemma 4 E2B within their tested ranges. Keep a margin for workload differences.
 
 ### Fixed
 
