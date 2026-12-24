@@ -5,7 +5,7 @@
 All 26 checkpoints below passed CPU checks for text, image and video
 prompts. The audio column identifies 13 additional checks. This covers
 every [documented family](models.md) and 91 prompts in total. The final
-column identifies checkpoints with actual GPU peak measurements.
+column identifies the seven checkpoints with measured GPU peaks.
 Sharing an adapter with a measured checkpoint does not establish accuracy
 on a different model size.
 
@@ -20,7 +20,7 @@ of memory with activations, cache, CUDA overhead and other processes.
 | Checkpoint and pinned revision | Weights (GiB) | Audio checked | GPU peak measured |
 |---|---:|:---:|:---:|
 | [Qwen/Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct/tree/89644892e4d85e24eaac8bacfd4f463576704203) | 3.96 | — | Yes |
-| [Qwen/Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/tree/ebb281ec70b05090aa6165b016eac8ec08e71b17) | 8.27 | — | — |
+| [Qwen/Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/tree/ebb281ec70b05090aa6165b016eac8ec08e71b17) | 8.27 | — | Yes |
 | [Qwen/Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/tree/0c351dd01ed87e9c1b53cbc748cba10e6187ff3b) | 16.33 | — | — |
 | [Qwen/Qwen3-VL-30B-A3B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct/tree/9c4b90e1e4ba969fd3b5378b57d966d725f1b86c) | 57.87 | — | — |
 | [Qwen/Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B/tree/15852e8c16360a2fea060d615a32b45270f8a8fc) | 4.24 | — | Yes |
@@ -37,7 +37,7 @@ of memory with activations, cache, CUDA overhead and other processes.
 | [google/gemma-4-31B-it](https://huggingface.co/google/gemma-4-31B-it/tree/842da3794eaa0b77d5f08bae87a17459d91ff475) | 58.25 | — | — |
 | [LiquidAI/LFM3-Omni-2B](https://huggingface.co/LiquidAI/LFM3-Omni-2B/tree/8a1db8d1217a2d50931d2b2e65038c9b362e2a83) | 4.04 | Yes | Yes |
 | [tencent/WeMM-Video-2B](https://huggingface.co/tencent/WeMM-Video-2B/tree/f569414674a7452f60352c2981ee68f7c548e7f8) | 6.12 | Yes | Yes |
-| [tencent/WeMM-Video-4B](https://huggingface.co/tencent/WeMM-Video-4B/tree/1395220576a271d7440d0167036cb969eb776b36) | 10.45 | Yes | — |
+| [tencent/WeMM-Video-4B](https://huggingface.co/tencent/WeMM-Video-4B/tree/1395220576a271d7440d0167036cb969eb776b36) | 10.45 | Yes | Yes |
 | [tencent/WeMM-Video-9B](https://huggingface.co/tencent/WeMM-Video-9B/tree/27b8237c2fee14cd89545891bf712b6729a258a7) | 19.54 | Yes | — |
 | [tencent/WeMM-Video-35BA3B](https://huggingface.co/tencent/WeMM-Video-35BA3B/tree/39451f402ac8f81db404bcc951ac2b2d25ae8d6a) | 67.39 | Yes | — |
 | [openbmb/MiniCPM-o-4_5](https://huggingface.co/openbmb/MiniCPM-o-4_5/tree/fb09628e98b1f55d8d5b863e0eccfcdd11bff499) | 17.46 | Yes | — |
@@ -63,8 +63,7 @@ assets. Video uses a four-second 320×224 clip at 8 fps.
 
 Run from the repository root with the locked development dependencies.
 The second flag allows execution of code from the pinned model repositories.
-Omit it to skip those checkpoints. Use a single CPU core if you encounter
-TorchCodec decoding failures.
+Omit it to skip those checkpoints.
 
 ```console
 MLLM_TOKENS_MEMORY_MATRIX=1 MLLM_TOKENS_TRUST_REMOTE_CODE=1 uv run pytest -q tests/test_memory_coverage.py
@@ -100,3 +99,28 @@ which differs from the CPU fixture. Gemma used eager audio attention.
 The [memory guide](kv-cache.md#measurements) describes earlier video
 measurements. These small samples are not error bounds. Reserve headroom
 and validate deployment workloads on the target hardware.
+
+### 4B checkpoints
+
+[These runs](https://github.com/Rafkat/mllm-token-visualiser/tree/750707e7280066de11f5eada56beb2dcdf09617d)
+used the pinned 4B revisions, BF16, batch one, SDPA and eight greedy
+output tokens. Peak allocation includes resident weights and excludes
+unused allocator reserves. Signed error is the estimate minus that peak.
+
+| Model | Cases | Largest prompt | Peak | Mean absolute error | Signed error |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-VL-4B-Instruct | 15 | 6,152 | 9.629 GiB | 95.31 MiB | −91.12 to +312.01 MiB |
+| WeMM-Video-4B | 18 | 1,036 | 10.781 GiB | 21.18 MiB | −45.09 to −7.38 MiB |
+
+Each model ran nine text, three image and three video cases. WeMM also
+ran three audio cases. Both used PyTorch 2.13.0 with Transformers 5.26.0
+for Qwen and 5.2.0 for WeMM with optional kernel decoration disabled.
+All 33 measured KV sizes matched the prompt plus seven positions because
+the last generated token had yet to enter the cache. WeMM separately
+retained 49.5 MiB of recurrent and convolution state.
+
+WeMM failed to load with the process limited to 91.5% of VRAM. A fresh
+process with expandable segments and a 95% limit succeeded. Both settings
+changed together. Only about 606 MiB remained free at the tightest
+observed point after generation. Allow for other GPU users and test
+larger inputs before relying on a 12 GiB card.
