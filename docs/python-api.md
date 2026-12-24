@@ -85,11 +85,13 @@ Each command has a module with the same function and result:
 ## Compatibility and JSON
 
 Use the documented imports above and pass optional arguments by keyword.
-Keep importing `fit` and `sweep` from their respective modules. The 0.x
-series can change behaviour in minor releases. Our target for 1.x is
-to preserve these imports, existing call patterns and documented result
-attributes across minor releases. Internal helpers, presentation details
-and exact counts across processor versions are outside this guarantee.
+Keep importing `fit` and `sweep` from their respective modules. Throughout
+1.x, minor and patch releases preserve documented Python imports, call
+patterns, result attributes, CLI commands and option names. New optional
+arguments, report fields and commands can appear. Read CSV columns by
+name. Internal helpers, terminal layouts and exact counts across processor
+versions are outside this guarantee. Pin the processor revision and
+dependencies when reproducing a measurement.
 
 Use `report.to_json()` or CLI JSON output for interchange. The
 [version 1 JSON Schema](report-v1.schema.json) lists required fields and

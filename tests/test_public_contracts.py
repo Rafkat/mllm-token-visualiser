@@ -4,8 +4,10 @@ import inspect
 import json
 from pathlib import Path
 
+from typer.main import get_command
+
 import mllm_tokens as api
-from mllm_tokens.cli import comparison_rows
+from mllm_tokens.cli import app, comparison_rows
 from mllm_tokens.fit import FitReport, fit
 from mllm_tokens.live_loop import LiveTimeline
 from mllm_tokens.sweep import SweepResult, sweep
@@ -43,6 +45,42 @@ def test_public_api_is_additive():
     inspect.signature(sweep).bind(["m"], "video", seconds=[2], fps=4)
     inspect.signature(api.Analyzer.analyze).bind(
         None, [], add_generation_prompt=False, kv_cache_dtype="bfloat16"
+    )
+
+
+def test_cli_and_fit_defaults():
+    commands = get_command(app).commands
+    assert {
+        "analyze",
+        "compare",
+        "conversations",
+        "turns",
+        "stream",
+        "live",
+        "sweep",
+        "fit",
+        "memory",
+        "plan-video",
+        "stream-trace",
+    } <= commands.keys()
+    options = {opt: param for param in commands["fit"].params for opt in param.opts}
+    for name in ("--exhaustive", "--descending"):
+        assert options[name].default is False
+        param = inspect.signature(fit).parameters[name[2:]]
+        assert param.default is False
+        assert param.kind == inspect.Parameter.KEYWORD_ONLY
+    assert options["--reserve"].default == 0
+    assert options["--max"].default is None
+    assert options["--gpu-memory"].default is None
+    assert options["-f"] is options["--format"]
+
+
+def test_stream_csv_preserves_existing_column_positions():
+    header = api.replay_stream("m", [{"text": 4}]).to_csv().splitlines()[0]
+    assert header.startswith(
+        "index,speaking,image,audio,text,template,generated,unit_tokens,"
+        "peak_tokens,cache_tokens,units_in_cache,evicted_units,evicted_tokens,"
+        "previous_tokens,kv_cache_bytes,over_context,"
     )
 
 

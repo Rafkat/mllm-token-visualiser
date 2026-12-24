@@ -230,7 +230,6 @@ def fit(
     fps: int = DEFAULT_FIT_FPS,
     max_amount: int | None = None,
     exhaustive: bool = False,
-    descending: bool = False,
     prompt: str = "Describe this.",
     kv_cache_dtype: str = "bfloat16",
     trust_remote_code: bool = False,
@@ -238,6 +237,7 @@ def fit(
     options: dict[str, Any] | None = None,
     load_analyzer: Callable[..., Any] | None = None,
     on_probe: Callable[[str, FitProbe], None] | None = None,
+    descending: bool = False,
 ) -> FitReport:
     """Find the most images (of ``size``), or seconds of video or audio, that
     fit each model's budget. See the module docstring for the budget and the

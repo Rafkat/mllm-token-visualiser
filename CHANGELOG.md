@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
-## [Unreleased]
+## [1.0.0] - Unreleased
 
 ### Added
 
@@ -19,12 +19,19 @@ behaviour).
 
 ### Changed
 
+- The [1.x compatibility policy](docs/python-api.md#compatibility-and-json)
+  covers documented Python calls, result attributes, CLI commands and options.
+  Existing 0.11.0 calls still work. JSON consumers should accept new fields
+  and CSV readers should select columns by name.
 - GPU budgets include known Qwen3.5 recurrent state. Text-only BF16
   estimates use separate measurements for Qwen3-VL-2B, Qwen3.5-2B,
   LFM3-Omni-2B, WeMM-Video-2B and Gemma 4 E2B within their tested ranges. Keep a margin for workload differences.
 
 ### Fixed
 
+- Inconsistent frames and native crashes during indexed H.264 reads.
+  Video analysis now uses one FFmpeg thread for TorchCodec CPU video
+  decoding while leaving other PyTorch operations free to use multiple cores.
 - Deprecated PyAV codec access and NumPy conversions in Qwen3-Omni.
 - Stream cache peaks now include retained text markers after eviction.
 

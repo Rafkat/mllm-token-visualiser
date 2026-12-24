@@ -149,7 +149,7 @@ mkdir test_project
 cd test_project
 uv init
 uv python pin 3.12
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.11.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-1.0.0rc1-py3-none-any.whl
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 
@@ -194,4 +194,4 @@ Before a release, run the whole suite against the dependency versions a fresh in
 - [x] Publish to PyPI
 - [x] Context and memory budgets (`fit`) and video sampling options
 - [ ] Add further MLLM adapters (streaming-capable models next)
-- [ ] Stabilise the public API (1.0)
+- [x] Stabilise the public API (1.0)

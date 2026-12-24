@@ -62,7 +62,7 @@ From a uv project next to the `mllm-token-visualiser` checkout, install the whee
 Adjust the path if your directories differ.
 
 ```bash
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-0.11.0-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-1.0.0rc1-py3-none-any.whl
 ```
 
 ### FFmpeg and video support
