@@ -4,6 +4,8 @@
 
 How the decoder KV-cache size is estimated for each model family. Per-model layouts (hybrid, sliding-window, shared layers) are described with each model in [Supported models](models.md).
 
+See [GPU memory coverage](gpu-memory-coverage.md) for per-checkpoint measurements and processor tests.
+
 Every report includes the estimate, for the analysed prompt and per token; `--kv-dtype` (`bfloat16` by default, `float16`, `float32`, or `float8`) sets the cache's element size:
 
 ```bash
