@@ -149,7 +149,7 @@ mkdir test_project
 cd test_project
 uv init
 uv python pin 3.12
-uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-1.0.0rc1-py3-none-any.whl
+uv add ../mllm-token-visualiser/dist/mllm_token_visualiser-1.0.0-py3-none-any.whl
 uv run python -c "import mllm_tokens; print(mllm_tokens.__file__)"
 ```
 
