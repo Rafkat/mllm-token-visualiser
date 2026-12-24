@@ -26,7 +26,12 @@ from typing import Any
 
 from mllm_tokens.inputs import Audio, Content, Image, Message, Text, Video
 from mllm_tokens.prefix import MediaKeys, cache_keys, common_prefix, shared_prefixes
-from mllm_tokens.report import TOKEN_KINDS, MessageTokens, TokenReport
+from mllm_tokens.report import (
+    REPORT_SCHEMA_VERSION,
+    TOKEN_KINDS,
+    MessageTokens,
+    TokenReport,
+)
 
 CONTENT_TYPES: dict[str, type] = {
     "text": Text,
@@ -370,6 +375,8 @@ class ConversationSetReport:
     def to_dict(self) -> dict[str, Any]:
         largest = self.largest_conversation()
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "conversations",
             "model_id": self.model_id,
             "kv_cache_dtype": self.kv_cache_dtype,
             "add_generation_prompt": self.add_generation_prompt,

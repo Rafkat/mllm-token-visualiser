@@ -42,6 +42,53 @@ timeline.save_html("stream.html")  # or timeline.to_json(), timeline.to_csv()
 
 This models the LLM cache only: the audio encoder's own streaming cache and the TTS model's cache are not included, and speaking units are counted at the cap. `stream` supports MiniCPM-o 4.5 and models built on it only: the simulation follows its own duplex code. For JoyAI-VL-Interaction's request loop, see [below](#joyai-vl-interactions-request-loop-live). For chat sessions with any supported model, see Turn-by-turn growth.
 
+## Recorded stream counts (`stream-trace`)
+
+Use a JSON trace when your inference engine exposes separate language and
+speech output counts. Each entry in `units` represents one second of **new**
+positions. For an example, see [stream-trace.json](../examples/assets/stream-trace.json).
+The file combines illustrative Qwen3-VL input and text counts with a separate
+speech synthesizer. The figures are synthetic.
+
+```bash
+mllm-tokens stream-trace examples/assets/stream-trace.json -o trace.html
+mllm-tokens stream-trace examples/assets/stream-trace.json --cache-model Qwen/Qwen3-VL-8B-Instruct -f json
+```
+
+```python
+import json
+from pathlib import Path
+from mllm_tokens.streaming import replay_stream
+
+trace = json.loads(Path("examples/assets/stream-trace.json").read_text())
+timeline = replay_stream(**trace)
+print(timeline.totals(), timeline.peak_tokens, timeline.final_tokens)
+```
+
+The example has 420 input positions including the system prompt, 15 generated
+text tokens and 5 control positions. The LLM peaks at 440 positions. A
+two-unit context window drops 152 positions, then adds a 3-token marker and
+10 retained text tokens, leaving 301. The 75 audio codec tokens count only
+toward the speech decoder. In the HTML view, use the arrow keys to inspect
+each second's cache, output counts and retained text.
+
+- Input fields are `text`, `image`, `audio` and `template`. Omissions mean zero.
+- Output fields are `generated_text`, `generated_control` and `generated_audio`.
+  Omit audio when unknown. Supply zero for known silence. An unknown second
+  makes the audio total unknown. Text and control positions must be disjoint.
+- Replay requires an append-only LLM stream before the chosen window policy.
+  It cannot infer a model's serving policy or count codec positions fed back
+  into the language model. Only generated text enters the previous block.
+- Replay loads no model by default. Give `kv_cache_bytes_per_token` for a fixed
+  stride or pass `--cache-model` matching `model_id` for a supported model's
+  actual layout. In Python, use `timeline.with_cache(analyzer)`. Set
+  `max_position_embeddings` in the trace for overflow checks. Cache estimates
+  exclude the TTS cache and fixed recurrent state.
+
+In MiniCPM-o and Sage simulations the text and control split is estimated
+from the speaking cap. The codec count stays unknown. The existing
+`generated` column remains the sum of LLM text and control positions.
+
 ## JoyAI-VL-Interaction's request loop (`live`)
 
 JoyAI-VL-Interaction (built on Qwen3-VL-8B) serves live video differently: there is no persistent cache. Its live service (`services/webinfer/live_adapter.py` in the [GitHub repository](https://github.com/jd-opensource/JoyAI-VL-Interaction)) sends a fresh request to a vLLM server with prefix caching every second. `mllm-tokens live` simulates that loop with the defaults of the repository's start script:

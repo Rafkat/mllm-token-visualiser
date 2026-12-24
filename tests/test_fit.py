@@ -180,6 +180,20 @@ def test_exhaustive_fit_recovers_after_a_resolution_drop(
     assert (result.over.amount if result.over else None) == over
     assert result.limited == (best == len(totals))
     assert len(FakeAnalyzer.calls) == len(totals)
+    reverse = run(
+        "video",
+        tmp_path,
+        load=Rounded.load(),
+        context=context,
+        descending=True,
+        max_amount=len(totals),
+    )
+    assert reverse.max_amount == best
+    assert reverse.over == result.over
+    assert {p.amount for p in reverse.probes} == {
+        1,
+        *range(max(1, best), len(totals) + 1),
+    }
 
 
 def test_exhaustive_fit_preserves_processor_failures(tmp_path) -> None:
@@ -198,6 +212,13 @@ def test_exhaustive_fit_preserves_processor_failures(tmp_path) -> None:
     assert invalid.error == "RuntimeError: decoder failed"
     with pytest.raises(ValueError, match="max_amount"):
         run("video", tmp_path, exhaustive=True)
+
+
+def test_descending_needs_an_unambiguous_bound(tmp_path):
+    with pytest.raises(ValueError, match="max_amount"):
+        run("video", tmp_path, descending=True)
+    with pytest.raises(ValueError, match="either"):
+        run("video", tmp_path, max_amount=3, descending=True, exhaustive=True)
 
 
 def test_capped_input_reaches_the_search_limit(tmp_path) -> None:

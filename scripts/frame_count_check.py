@@ -38,6 +38,7 @@ from PIL import ImageDraw, ImageFont
 from transformers import AutoModelForImageTextToText
 
 from mllm_tokens import Analyzer, Message, Text, Video
+from mllm_tokens._video import SingleThreadVideoDecode
 
 FRAME_COUNTS = (None, 8, 16, 32, 64, 128, 256)
 LENGTHS = (16, 64)  # seconds, one digit per second
@@ -73,8 +74,9 @@ def write_video(path: Path, sequence: list[int]) -> None:
     big = font(SIZE * 3 // 4)
     with av.open(str(path), "w") as container:
         stream = container.add_stream("libx264", rate=SOURCE_FPS)
-        stream.width = stream.height = SIZE
-        stream.pix_fmt = "yuv420p"
+        codec = stream.codec_context
+        codec.width = codec.height = SIZE
+        codec.pix_fmt = "yuv420p"
         for digit in sequence:
             image = PILImage.new("RGB", (SIZE, SIZE), "black")
             ImageDraw.Draw(image).text(
@@ -141,14 +143,15 @@ def run_model(model_id: str, videos: list[tuple[Path, list[int]]], out: Path) ->
                 report = analyzer.analyze(messages)
                 adapter = analyzer._adapter
                 normalized = adapter._normalize_messages(messages)
-                inputs = adapter.processor.apply_chat_template(
-                    normalized,
-                    tokenize=True,
-                    add_generation_prompt=True,
-                    return_dict=True,
-                    return_tensors="pt",
-                    **adapter._video_template_kwargs(normalized),
-                ).to("cuda")
+                with SingleThreadVideoDecode():
+                    inputs = adapter.processor.apply_chat_template(
+                        normalized,
+                        tokenize=True,
+                        add_generation_prompt=True,
+                        return_dict=True,
+                        return_tensors="pt",
+                        **adapter._video_template_kwargs(normalized),
+                    ).to("cuda")
                 frames = sum(
                     d.properties.get("frames_sampled") or 0
                     for d in report.media

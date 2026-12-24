@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from mllm_tokens.inputs import Message
-from mllm_tokens.report import TOKEN_KINDS, TokenReport
+from mllm_tokens.report import REPORT_SCHEMA_VERSION, TOKEN_KINDS, TokenReport
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +108,8 @@ class TurnGrowth:
     def to_dict(self) -> dict[str, Any]:
         final = self.final
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "turns",
             "model_id": self.model_id,
             "kv_cache_dtype": self.kv_cache_dtype,
             "max_position_embeddings": self.max_position_embeddings,

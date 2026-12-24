@@ -31,6 +31,7 @@ from typing import Any, Literal
 
 from mllm_tokens.gpu_memory import activation_confidence, validate_gpu_margin
 from mllm_tokens.inputs import Audio, Image, Message, Text, Video
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
 from mllm_tokens.sweep import (
     DEFAULT_VIDEO_SIZE,
     make_audio,
@@ -118,6 +119,7 @@ class FitResult:
     error: str | None = None
     accepted_options: dict[str, Any] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
+    fixed_state_bytes: int | None = None
 
     @property
     def activation_confidence(self) -> str | None:
@@ -178,6 +180,8 @@ class FitReport:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "fit",
             "modality": self.modality,
             "unit": UNITS[self.modality],
             "settings": self.settings,
@@ -233,6 +237,7 @@ def fit(
     options: dict[str, Any] | None = None,
     load_analyzer: Callable[..., Any] | None = None,
     on_probe: Callable[[str, FitProbe], None] | None = None,
+    descending: bool = False,
 ) -> FitReport:
     """Find the most images (of ``size``), or seconds of video or audio, that
     fit each model's budget. See the module docstring for the budget and the
@@ -246,6 +251,10 @@ def fit(
     validate_gpu_margin(gpu_margin_bytes)
     if gpu_margin_bytes and gpu_memory_bytes is None:
         raise ValueError("gpu_margin_bytes requires gpu_memory_bytes")
+    if descending and exhaustive:
+        raise ValueError("choose either descending or exhaustive")
+    if descending and max_amount is None:
+        raise ValueError("descending search requires an explicit max_amount")
     if exhaustive and max_amount is None:
         raise ValueError("exhaustive search requires an explicit max_amount")
     limit = DEFAULT_MAX[modality] if max_amount is None else max_amount
@@ -271,6 +280,8 @@ def fit(
         "prompt": prompt,
         "kv_cache_dtype": kv_cache_dtype,
     }
+    if descending:
+        settings["descending"] = True
     if modality == "image":
         settings["size"] = list(size)
     if modality == "video":
@@ -298,6 +309,7 @@ def fit(
                     media,
                     limit=limit,
                     exhaustive=exhaustive,
+                    descending=descending,
                     context=context,
                     memory_bytes=memory_bytes,
                     gpu_memory_bytes=(
@@ -370,6 +382,7 @@ def _fit_one(
     gpu_memory_bytes=None,
     weights_dtype=None,
     exhaustive=False,
+    descending=False,
 ) -> FitResult:
     probes: dict[int, FitProbe] = {}
     budget: dict[str, int] = {}
@@ -434,7 +447,8 @@ def _fit_one(
             if start >= limit:
                 raise
             shorter_error = str(error)
-            failed, start = start, start + 1 if exhaustive else min(limit, start * 2)
+            failed = start
+            start = start + 1 if exhaustive or descending else min(limit, start * 2)
     # A non-power-of-two minimum may be the only duration that fits.
     while start - failed > 1:
         middle = (start + failed) // 2
@@ -443,7 +457,11 @@ def _fit_one(
             start = middle
         except _AnalysisError as error:
             failed, shorter_error = middle, str(error)
-    if exhaustive:
+    if descending:
+        # Keep the first probe for diagnostics. A fit at N needs no
+        # lower probes once every amount above N has been ruled out.
+        best = next((n for n in range(limit, start - 1, -1) if probe(n).fits), 0)
+    elif exhaustive:
         # Rounding to a smaller patch grid can bring later durations back
         # under budget. Never treat a failed analysis as a failed budget.
         best = max((n for n in range(start, limit + 1) if probe(n).fits), default=0)
@@ -474,6 +492,7 @@ def _fit_one(
         probes=tuple(probes[a] for a in sorted(probes)),
         kv_cache_bytes_per_token=state["per_token"],
         weights_bytes=state.get("weights_bytes"),
+        fixed_state_bytes=state.get("fixed_state_bytes"),
         activation_bytes_per_token=state.get("activation_bytes_per_token"),
         activation_calibrated=state.get("activation_calibrated"),
         accepted_options=state["accepted_options"],
@@ -560,14 +579,15 @@ def _gpu_budget(
 ) -> dict[str, Any]:
     """The most tokens whose KV cache and activations fit in the GPU memory
     left after the weights, with the parts of the estimate."""
-    from mllm_tokens.gpu_memory import activation_bytes_per_token
+    from mllm_tokens.gpu_memory import activation_bytes_per_token, fixed_state_bytes
 
     weights = model_weights_bytes(model_id, weights_dtype)
     per_token, calibrated = activation_bytes_per_token(analyzer)
     size = getattr(analyzer, "kv_cache_bytes", None)
     if not callable(size) or not size(1, dtype):
         raise ValueError("no KV-cache layout for a GPU memory budget")
-    left = gpu_memory_bytes - weights
+    fixed = fixed_state_bytes(analyzer)
+    left = gpu_memory_bytes - weights - (fixed or 0)
     # The answer occupies cache positions but is outside the prefill.
     tokens = _most_tokens(
         lambda t: size(t, dtype) + per_token * max(0, t - reserve), left
@@ -575,6 +595,7 @@ def _gpu_budget(
     return {
         "tokens": tokens,
         "weights_bytes": weights,
+        "fixed_state_bytes": fixed,
         "activation_bytes_per_token": per_token,
         "activation_calibrated": calibrated,
     }

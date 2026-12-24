@@ -1,10 +1,12 @@
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Self
 
 from transformers import AutoConfig, AutoProcessor
 
+from mllm_tokens._video import SingleThreadVideoDecode
 from mllm_tokens.inputs import (
     Audio,
     Image,
@@ -19,6 +21,11 @@ from mllm_tokens.report import TokenReport
 class Analyzer:
     def __init__(self, adapter) -> None:
         self._adapter = adapter
+
+    @property
+    def model_id(self) -> str:
+        """Model identifier or checkpoint path used by the active adapter."""
+        return self._adapter.model_id
 
     @classmethod
     def from_pretrained(
@@ -67,11 +74,13 @@ class Analyzer:
         add_generation_prompt: bool = True,
         kv_cache_dtype: str = "bfloat16",
     ) -> TokenReport:
-        report = self._adapter.analyze(
-            messages,
-            add_generation_prompt=add_generation_prompt,
-            kv_cache_dtype=kv_cache_dtype,
-        )
+        has_video = any(isinstance(item, Video) for m in messages for item in m.content)
+        with SingleThreadVideoDecode() if has_video else nullcontext():
+            report = self._adapter.analyze(
+                messages,
+                add_generation_prompt=add_generation_prompt,
+                kv_cache_dtype=kv_cache_dtype,
+            )
         return _with_options(report, self._adapter)
 
     def kv_cache_bytes(self, tokens: int, dtype: str = "bfloat16") -> int | None:

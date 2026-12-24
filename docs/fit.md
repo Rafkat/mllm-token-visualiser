@@ -49,6 +49,60 @@ mllm-tokens fit video -m Qwen/Qwen3-VL-2B-Instruct --context 11791 --max 19 --ex
 
 With Transformers 5.26.0 and the default 1280×720 video at 4 fps, 17 seconds needed 12,054 tokens, 18 seconds needed 11,791 and 19 seconds needed 12,085. The fast search returned 16 seconds. Checking every duration found 18 seconds, exactly on budget.
 
+Use `--descending --max 19` (Python `descending=True, max_amount=19`) to find
+the largest fit without assuming token counts grow. After identifying the
+first usable input, it checks downward from the bound and stops at the first
+fit. In the example above this tests 1, 19 and 18 seconds. It can cost as
+much as exhaustive search if almost nothing fits. Use `--exhaustive` if you
+also need every intermediate point. Both modes report processor failures
+after the initial too-short inputs.
+
+## Compare video settings
+
+```bash
+mllm-tokens plan-video Qwen/Qwen3-VL-8B-Instruct --context 11791 \
+  --seconds 16,17,18 --sizes 1280x720,640x360 --rates 1,2 -o tradeoffs.html
+```
+
+```python
+from mllm_tokens.planning import plan_video
+
+plan = plan_video(
+    "Qwen/Qwen3-VL-8B-Instruct",
+    context=11791,
+    seconds=[16, 17, 18],
+    sizes=[(1280, 720), (640, 360)],
+    rates=[1, 2],
+    priority="temporal",
+)
+for choice in plan.frontier():
+    print(choice.point.seconds, choice.requested_fps, choice.point.total_tokens)
+```
+
+The planner measures each combination once using synthetic video. `--fps`
+sets the source rate (4 by default), `--rates` requests processor sampling.
+Give a context budget within the checkpoint limit. `--reserve` holds back
+reply tokens. Only successful prompts within the remaining budget qualify.
+The HTML bars compare processed pixels per frame and effective fps. Repeated
+or padded frames contribute to effective fps. Neither measure establishes
+what the model understands.
+
+The frontier contains settings where improving duration, processed frame
+area or effective fps requires sacrificing another of those three.
+Choose `--priority duration` (default), `spatial` or `temporal` to maximize
+that measure first. Ties use duration, area, fps and then fewer tokens.
+The recommendation applies only to the supplied grid. Missing measurements
+stay visible and unranked. JSON uses zero-based indices into `choices` and
+a null `recommended_index` when no setting can be ranked. Inspect warnings
+for ignored sampling options. The CLI exits with status 1 if no prompt fits.
+
+Choose the priority to suit the task. In a single eight-second digit recall
+check with Qwen3-VL-2B-Instruct, 224×224 at 2 fps recovered six digits in
+order for 503 prompt tokens. At 448×448 and 1 fps it recovered three for
+863 tokens. Both fit a 1,200-token budget. This example used eight large
+digits, one per second. A task involving small lettering may benefit from
+a different trade-off.
+
 ## Video that "fits" is not always video the model sees
 
 For video, each probe records the sampled frames, effective fps and processed dimensions when available. The table shows the frames at the longest length found, the average seconds between them and the video tokens per frame. A long clip may fit because the processor skips or shrinks frames. Use a [video sweep](sweep.md) to compare the changes across durations. Example notes from `fit` follow.

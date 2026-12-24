@@ -99,7 +99,8 @@ def test_generated_media_have_the_requested_shape(tmp_path) -> None:
     with av.open(str(tmp_path / "v.mp4")) as container:
         stream = container.streams.video[0]
         frames = sum(1 for _ in container.decode(video=0))
-        assert (stream.width, stream.height, frames) == (64, 48, 12)
+        codec = stream.codec_context
+        assert (codec.width, codec.height, frames) == (64, 48, 12)
         assert not container.streams.audio
     with wave.open(str(tmp_path / "a.wav")) as audio:
         assert (audio.getframerate(), audio.getnframes()) == (16_000, 32_000)

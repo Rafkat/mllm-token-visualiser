@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MLLM Token Visualiser v1 core output fields",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/analyze"
+    },
+    {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/compare"
+      }
+    },
+    {
+      "$ref": "#/$defs/conversations"
+    },
+    {
+      "$ref": "#/$defs/turns"
+    },
+    {
+      "$ref": "#/$defs/sweep"
+    },
+    {
+      "$ref": "#/$defs/fit"
+    },
+    {
+      "$ref": "#/$defs/plan-video"
+    },
+    {
+      "$ref": "#/$defs/memory"
+    },
+    {
+      "$ref": "#/$defs/stream"
+    },
+    {
+      "$ref": "#/$defs/live"
+    }
+  ],
+  "$defs": {
+    "analyze": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model_id", "total_tokens", "text_tokens", "image_tokens", "video_tokens", "audio_tokens", "template_tokens", "token_id_bytes", "kv_cache_bytes", "segments", "spans", "media", "derived", "field_accuracy"],
+      "properties": {
+        "report_type": { "const": "analyze" },
+        "schema_version": { "const": "1" },
+        "model_id": { "type": "string" },
+        "total_tokens": { "type": "integer" },
+        "text_tokens": { "type": "integer" },
+        "image_tokens": { "type": "integer" },
+        "video_tokens": { "type": "integer" },
+        "audio_tokens": { "type": "integer" },
+        "template_tokens": { "type": "integer" },
+        "token_id_bytes": { "type": "integer" },
+        "kv_cache_bytes": {
+          "type": ["integer", "null"]
+        },
+        "segments": { "type": "array" },
+        "spans": { "type": "array" },
+        "media": { "type": "array" },
+        "derived": { "type": "object" },
+        "field_accuracy": { "type": "object" }
+      }
+    },
+    "compare": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model", "total_tokens", "text", "image", "video", "audio", "template", "kv_cache_bytes", "items", "messages", "warnings", "error"],
+      "properties": {
+        "report_type": { "const": "compare" },
+        "schema_version": { "const": "1" },
+        "model": { "type": "string" },
+        "total_tokens": {
+          "type": ["integer", "null"]
+        },
+        "text": {
+          "type": ["integer", "null"]
+        },
+        "image": {
+          "type": ["integer", "null"]
+        },
+        "video": {
+          "type": ["integer", "null"]
+        },
+        "audio": {
+          "type": ["integer", "null"]
+        },
+        "template": {
+          "type": ["integer", "null"]
+        },
+        "kv_cache_bytes": {
+          "type": ["integer", "null"]
+        },
+        "items": {
+          "type": ["array", "null"]
+        },
+        "messages": {
+          "type": ["array", "null"]
+        },
+        "warnings": {
+          "type": ["integer", "null"]
+        },
+        "error": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "conversations": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model_id", "summary", "conversations"],
+      "properties": {
+        "report_type": { "const": "conversations" },
+        "schema_version": { "const": "1" },
+        "model_id": { "type": "string" },
+        "summary": { "type": "object" },
+        "conversations": { "type": "array" }
+      }
+    },
+    "turns": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model_id", "steps", "summary"],
+      "properties": {
+        "report_type": { "const": "turns" },
+        "schema_version": { "const": "1" },
+        "model_id": { "type": "string" },
+        "steps": { "type": "array" },
+        "summary": { "type": "object" }
+      }
+    },
+    "sweep": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "modality", "prompt", "settings", "points"],
+      "properties": {
+        "report_type": { "const": "sweep" },
+        "schema_version": { "const": "1" },
+        "modality": { "type": "string" },
+        "prompt": { "type": "string" },
+        "settings": { "type": "object" },
+        "points": { "type": "array" }
+      }
+    },
+    "fit": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "modality", "unit", "settings", "results"],
+      "properties": {
+        "report_type": { "const": "fit" },
+        "schema_version": { "const": "1" },
+        "modality": { "type": "string" },
+        "unit": { "type": "string" },
+        "settings": { "type": "object" },
+        "results": { "type": "array" }
+      }
+    },
+    "plan-video": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model_id", "context", "reserve", "priority", "choices", "frontier", "recommended_index"],
+      "properties": {
+        "report_type": { "const": "plan-video" },
+        "schema_version": { "const": "1" },
+        "model_id": { "type": "string" },
+        "context": { "type": "integer" },
+        "reserve": { "type": "integer" },
+        "priority": { "type": "string" },
+        "choices": { "type": "array" },
+        "frontier": { "type": "array" },
+        "recommended_index": {
+          "type": ["integer", "null"]
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model_id", "prompt_tokens", "new_tokens", "weights_bytes", "kv_cache_bytes", "activation_bytes", "total_bytes", "required_bytes", "fixed_state_bytes", "activation_confidence"],
+      "properties": {
+        "report_type": { "const": "memory" },
+        "schema_version": { "const": "1" },
+        "model_id": { "type": "string" },
+        "prompt_tokens": { "type": "integer" },
+        "new_tokens": { "type": "integer" },
+        "weights_bytes": { "type": "integer" },
+        "kv_cache_bytes": { "type": "integer" },
+        "activation_bytes": { "type": "integer" },
+        "total_bytes": { "type": "integer" },
+        "required_bytes": { "type": "integer" },
+        "fixed_state_bytes": {
+          "type": ["integer", "null"]
+        },
+        "activation_confidence": { "type": "string" }
+      }
+    },
+    "stream": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model_id", "system_tokens", "settings", "units", "summary"],
+      "properties": {
+        "report_type": { "const": "stream" },
+        "schema_version": { "const": "1" },
+        "model_id": { "type": "string" },
+        "system_tokens": { "type": "integer" },
+        "settings": { "type": "object" },
+        "units": { "type": "array" },
+        "summary": { "type": "object" }
+      }
+    },
+    "live": {
+      "type": "object",
+      "required": ["report_type", "schema_version", "model_id", "system_tokens", "frame_tokens", "requests", "settings", "summary"],
+      "properties": {
+        "report_type": { "const": "live" },
+        "schema_version": { "const": "1" },
+        "model_id": { "type": "string" },
+        "system_tokens": { "type": "integer" },
+        "frame_tokens": { "type": "integer" },
+        "requests": { "type": "array" },
+        "settings": { "type": "object" },
+        "summary": { "type": "object" }
+      }
+    }
+  }
+}

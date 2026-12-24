@@ -5,6 +5,36 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change
 behaviour).
 
+## [1.0.0] - Unreleased
+
+### Added
+
+- `plan-video` compares measured video settings within a token budget.
+  `fit --descending --max N` searches down from a bound for the longest
+  fit even when token counts decrease at a later duration.
+- `stream-trace` replays recorded one-second counts with optional model
+  KV estimates. Stream reports separate text, control and audio output.
+- Versioned [JSON report fields](docs/python-api.md#compatibility-and-json)
+  and a reproducible build check in `scripts/build_release.sh`.
+
+### Changed
+
+- The [1.x compatibility policy](docs/python-api.md#compatibility-and-json)
+  covers documented Python calls, result attributes, CLI commands and options.
+  Existing 0.11.0 calls still work. JSON consumers should accept new fields
+  and CSV readers should select columns by name.
+- GPU budgets include known Qwen3.5 recurrent state. Text-only BF16
+  estimates use separate measurements for Qwen3-VL-2B, Qwen3.5-2B,
+  LFM3-Omni-2B, WeMM-Video-2B and Gemma 4 E2B within their tested ranges. Keep a margin for workload differences.
+
+### Fixed
+
+- Inconsistent frames and native crashes during indexed H.264 reads.
+  Video analysis now uses one FFmpeg thread for TorchCodec CPU video
+  decoding while leaving other PyTorch operations free to use multiple cores.
+- Deprecated PyAV codec access and NumPy conversions in Qwen3-Omni.
+- Stream cache peaks now include retained text markers after eviction.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added

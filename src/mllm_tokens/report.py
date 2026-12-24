@@ -273,6 +273,7 @@ class TokenReport:
         """Serialise the report, derived breakdowns, and field accuracy."""
         payload = {
             "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "analyze",
             **self.to_dict(),
             "derived": {
                 "kv_cache_mib": self.kv_cache_mib,

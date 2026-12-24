@@ -32,11 +32,14 @@ import csv
 import io
 import json
 import math
+from collections import deque
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from importlib import resources
 from pathlib import Path
 from typing import Any
+
+from mllm_tokens.report import REPORT_SCHEMA_VERSION
 
 WINDOW_MODES = ("off", "basic", "context")
 UNIT_KINDS = ("image", "audio", "text", "template", "generated")
@@ -69,6 +72,7 @@ class UnitInput:
     speaking: bool = False
     previous_tokens: int = 0
     index: int | None = None
+    generated_audio_tokens: int | None = None
 
     @property
     def total(self) -> int:
@@ -80,8 +84,8 @@ class StreamUnit:
     """The cache after unit ``index`` (second ``index`` to ``index + 1``).
 
     ``cache_tokens`` is the cache length after the window ran;
-    ``peak_tokens`` is the length before it. ``evicted_units`` and
-    ``evicted_tokens`` count what this unit's window step dropped.
+    ``peak_tokens`` is the larger of the lengths before and after the step.
+    ``evicted_units`` and ``evicted_tokens`` count evictions and net loss.
     """
 
     index: int
@@ -96,6 +100,10 @@ class StreamUnit:
     previous_tokens: int = 0
     kv_cache_bytes: int | None = None
     over_context: bool = False
+    input_tokens: int = 0
+    generated_text_tokens: int = 0
+    generated_control_tokens: int = 0
+    generated_audio_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +116,35 @@ class StreamTimeline:
     kv_cache_dtype: str = "bfloat16"
     max_position_embeddings: int | None = None
     assumptions: tuple[str, ...] = ()
+    modeled_peak_bytes: int | None = None
+
+    @property
+    def peak_kv_cache_bytes(self) -> int | None:
+        if self.modeled_peak_bytes is not None:
+            return self.modeled_peak_bytes
+        return _kv(self.peak_tokens, self.kv_cache_bytes_per_token)
+
+    def with_cache(self, analyzer: Any) -> "StreamTimeline":
+        """Estimate the KV cache at each retained length using the named model."""
+        if analyzer.model_id != self.model_id:
+            raise ValueError("the cache model must match the stream model_id")
+        if self.kv_cache_bytes_per_token is not None:
+            raise ValueError("choose a model cache or a fixed byte stride")
+
+        def cost(length):
+            value = analyzer.kv_cache_bytes(length, self.kv_cache_dtype)
+            if value is None:
+                raise ValueError(f"unknown KV layout or dtype for {self.model_id}")
+            return value
+
+        return replace(
+            self,
+            units=tuple(
+                replace(u, kv_cache_bytes=cost(u.cache_tokens)) for u in self.units
+            ),
+            modeled_peak_bytes=cost(self.peak_tokens),
+            settings={**self.settings, "cache_model": self.model_id},
+        )
 
     @property
     def peak_tokens(self) -> int:
@@ -125,12 +162,29 @@ class StreamTimeline:
     def window_events(self) -> int:
         return sum(1 for u in self.units if u.evicted_units)
 
+    def totals(self) -> dict[str, int | None]:
+        """Cumulative traffic, including evicted positions, by generation stage."""
+        known = all(u.generated_audio_tokens is not None for u in self.units)
+        return {
+            "input_tokens": self.system_tokens
+            + sum(u.input_tokens for u in self.units),
+            "generated_text_tokens": sum(u.generated_text_tokens for u in self.units),
+            "generated_control_tokens": sum(
+                u.generated_control_tokens for u in self.units
+            ),
+            "generated_audio_tokens": (
+                sum(u.generated_audio_tokens for u in self.units) if known else None
+            ),
+        }
+
     def first_over_context(self) -> StreamUnit | None:
         return next((u for u in self.units if u.over_context), None)
 
     def tokens_per_second(self, speaking: bool = False) -> int | None:
         """Tokens of a steady-state unit (not the first, without text), listening
         or speaking."""
+        if self.settings.get("trace"):
+            return None
         units = self.units[1:] or self.units
         plain = [u for u in units if not u.tokens.get("text")] or units
         for unit in plain:
@@ -141,6 +195,8 @@ class StreamTimeline:
     def to_dict(self) -> dict[str, Any]:
         over = self.first_over_context()
         return {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "report_type": "stream",
             "model_id": self.model_id,
             "settings": self.settings,
             "kv_cache_dtype": self.kv_cache_dtype,
@@ -148,12 +204,11 @@ class StreamTimeline:
             "max_position_embeddings": self.max_position_embeddings,
             "system_tokens": self.system_tokens,
             "summary": {
+                **self.totals(),
                 "units": len(self.units),
                 "peak_tokens": self.peak_tokens,
                 "final_tokens": self.final_tokens,
-                "peak_kv_cache_bytes": _kv(
-                    self.peak_tokens, self.kv_cache_bytes_per_token
-                ),
+                "peak_kv_cache_bytes": self.peak_kv_cache_bytes,
                 "listening_tokens_per_second": self.tokens_per_second(False),
                 "speaking_tokens_per_second": self.tokens_per_second(True),
                 "window_events": self.window_events,
@@ -181,6 +236,10 @@ class StreamTimeline:
             "previous_tokens",
             "kv_cache_bytes",
             "over_context",
+            "input_tokens",
+            "generated_text_tokens",
+            "generated_control_tokens",
+            "generated_audio_tokens",
         )
         buffer = io.StringIO()
         writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
@@ -245,39 +304,53 @@ def simulate_duplex(
     if window == "basic" and low_tokens > high_tokens:
         raise ValueError("the low watermark must not exceed the high watermark")
 
-    cached: list[int] = []  # lengths of the units in the cache, oldest first
+    if window == "basic" and (low_tokens < 0 or high_tokens < 1):
+        raise ValueError("the low watermark must be non-negative and high positive")
+    if window == "context" and (
+        max_units < 1 or previous_max_tokens < 0 or previous_marker_tokens < 0
+    ):
+        raise ValueError("invalid context window limits")
+    cached: deque[int] = deque()
+    cached_tokens = 0
     previous: int | None = None  # previous-block text tokens, once created
     texts = [u.previous_tokens for u in units]
 
     def length() -> int:
         block = 0 if previous is None else previous_marker_tokens + previous
-        return system_tokens + block + sum(cached)
+        return system_tokens + block + cached_tokens
 
     timeline = []
     for index, unit in enumerate(units):
         cached.append(unit.total)
+        cached_tokens += unit.total
         first_cached = index + 1 - len(cached)
         peak = length()
         evicted_units = 0
         if window == "basic" and peak > high_tokens:
             while cached and length() > low_tokens:
-                cached.pop(0)
+                cached_tokens -= cached.popleft()
                 evicted_units += 1
         elif window == "context" and len(cached) > max_units:
             while len(cached) > max_units:
                 text = texts[first_cached + evicted_units]
-                cached.pop(0)
+                cached_tokens -= cached.popleft()
                 evicted_units += 1
                 if text:
                     previous = min(previous_max_tokens, (previous or 0) + text)
         after = length()
+        generated = unit.tokens.get("generated", 0)
+        text_output = min(generated, unit.previous_tokens)
         timeline.append(
             StreamUnit(
                 index=index if unit.index is None else unit.index,
                 speaking=unit.speaking,
                 tokens=dict(unit.tokens),
                 unit_tokens=unit.total,
-                peak_tokens=peak,
+                input_tokens=unit.total - generated,
+                generated_text_tokens=text_output,
+                generated_control_tokens=generated - text_output,
+                generated_audio_tokens=unit.generated_audio_tokens,
+                peak_tokens=max(peak, after),
                 cache_tokens=after,
                 units_in_cache=len(cached),
                 evicted_units=evicted_units,
@@ -285,7 +358,7 @@ def simulate_duplex(
                 previous_tokens=previous or 0,
                 kv_cache_bytes=_kv(after, kv_cache_bytes_per_token),
                 over_context=max_position_embeddings is not None
-                and peak > max_position_embeddings,
+                and max(peak, after) > max_position_embeddings,
             )
         )
     return timeline
@@ -300,7 +373,9 @@ def parse_ranges(values: Sequence[str]) -> list[tuple[float, float]]:
             low, high = float(start), float(end)
         except ValueError:
             low = high = -1.0
-        if not separator or low < 0 or high <= low:
+        if not separator or not (
+            math.isfinite(low) and math.isfinite(high) and 0 <= low < high
+        ):
             raise ValueError(f"invalid range {value!r}; use START-END in seconds")
         ranges.append((low, high))
     return ranges
@@ -319,6 +394,100 @@ def parse_texts(values: Sequence[str]) -> dict[int, str]:
             raise ValueError(f"invalid text {value!r}; use SECOND:TEXT")
         texts[index] = texts.get(index, "") + text
     return texts
+
+
+def replay_stream(
+    model_id: str,
+    units: Sequence[Mapping[str, int]],
+    *,
+    system_tokens: int = 0,
+    kv_cache_bytes_per_token: int | None = None,
+    kv_cache_dtype: str = "bfloat16",
+    max_position_embeddings: int | None = None,
+    window: str = "off",
+    high_tokens: int = WINDOW_HIGH_TOKENS,
+    low_tokens: int = WINDOW_LOW_TOKENS,
+    max_units: int = CONTEXT_MAX_UNITS,
+    previous_max_tokens: int = CONTEXT_PREVIOUS_MAX_TOKENS,
+    previous_marker_tokens: int = 0,
+) -> StreamTimeline:
+    """Replay one-second counts from an append-only decoder with separate TTS.
+
+    Input counts include new positions only. Pass generated text and control
+    counts for the LLM, and optionally separate audio codec counts. A missing
+    audio count stays unknown. No checkpoint is loaded.
+    """
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise ValueError("give a model_id")
+    if not isinstance(units, (list, tuple)) or not units:
+        raise ValueError("units must be a non-empty list of one-second records")
+    if not isinstance(kv_cache_dtype, str) or not kv_cache_dtype.strip():
+        raise ValueError("give a cache dtype")
+    for value in (
+        system_tokens,
+        high_tokens,
+        low_tokens,
+        max_units,
+        previous_max_tokens,
+        previous_marker_tokens,
+    ):
+        if type(value) is not int or value < 0:
+            raise ValueError("cache settings must be non-negative integers")
+    for value in (kv_cache_bytes_per_token, max_position_embeddings):
+        if value is not None and (type(value) is not int or value < 1):
+            raise ValueError("cache stride and context must be positive integers")
+    inputs = ("image", "audio", "text", "template")
+    outputs = ("generated_text", "generated_control", "generated_audio")
+    rows = []
+    for i, record in enumerate(units):
+        if not isinstance(record, Mapping) or not record:
+            raise ValueError(f"unit {i} must contain token counts")
+        for key, value in record.items():
+            if key not in (*inputs, *outputs):
+                raise ValueError(f"unknown unit {i} field {key!r}")
+            if type(value) is not int or value < 0:
+                raise ValueError(f"unit {i} {key} must be a non-negative integer")
+        text = record.get("generated_text", 0)
+        tokens = {k: record.get(k, 0) for k in inputs}
+        tokens["generated"] = text + record.get("generated_control", 0)
+        rows.append(
+            UnitInput(
+                tokens=tokens,
+                speaking=bool(text or record.get("generated_audio")),
+                previous_tokens=text,
+                generated_audio_tokens=record.get("generated_audio"),
+            )
+        )
+    limits = dict(
+        window=window,
+        high_tokens=high_tokens,
+        low_tokens=low_tokens,
+        max_units=max_units,
+        previous_max_tokens=previous_max_tokens,
+        previous_marker_tokens=previous_marker_tokens,
+    )
+    timeline = simulate_duplex(
+        system_tokens,
+        rows,
+        **limits,
+        kv_cache_bytes_per_token=kv_cache_bytes_per_token,
+        max_position_embeddings=max_position_embeddings,
+    )
+    return StreamTimeline(
+        model_id=model_id,
+        system_tokens=system_tokens,
+        units=tuple(timeline),
+        settings={"trace": True, "seconds": len(rows), **limits},
+        kv_cache_bytes_per_token=kv_cache_bytes_per_token,
+        kv_cache_dtype=kv_cache_dtype,
+        max_position_embeddings=max_position_embeddings,
+        assumptions=(
+            "User-supplied one-second deltas. Only generated text and control "
+            "positions enter the LLM alongside its inputs.",
+            "Codec tokens belong to a separate decoder. Missing counts remain "
+            "unknown. Window evictions simulate the selected policy.",
+        ),
+    )
 
 
 def duplex_timeline(
@@ -370,7 +539,7 @@ def duplex_timeline(
         raise ValueError("the stream needs video frames, audio or text")
     if seconds is None and texts and not streamed:
         seconds = max(texts) + 1
-    if seconds is None or seconds <= 0:
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("give a positive duration or a media file")
     if frames_per_unit < 1 or max_slice_nums < 1:
         raise ValueError("frames_per_unit and max_slice_nums must be at least 1")
@@ -488,6 +657,8 @@ ASSUMPTIONS = (
     "Text sent in a second is tokenized without special tokens and fed after "
     "the audio, as streaming_prefill does with text_list. With text alone, "
     "seconds without text have no unit.",
+    "Generated text excludes the estimated control positions. The TTS "
+    "output length is unknown and does not add LLM cache positions.",
     "The stream has ceil(duration) units; the last second is padded.",
     "KV cache: per-token bytes of the Qwen3 decoder; the audio encoder's own "
     "streaming cache and the TTS cache are not included.",

@@ -998,6 +998,8 @@ def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
         inputs.append("audio")
     if settings.get("text"):
         inputs.append(f"text in {len(settings['text'])} second(s)")
+    if settings.get("trace"):
+        inputs.append("recorded token counts")
     summary.add_row("Stream", f"{settings['seconds']:g} s: " + " + ".join(inputs))
     parts = settings.get("system_parts", {})
     system = f"{timeline.system_tokens:,} tokens"
@@ -1011,7 +1013,22 @@ def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
         rates.append(f"{listening:,} listening")
     if speaking:
         rates.append(f"{speaking:,} speaking")
-    summary.add_row("Tokens per second", ", ".join(rates))
+    if rates:
+        summary.add_row("Tokens per second", ", ".join(rates))
+    totals = timeline.totals()
+    summary.add_row("LLM input", f"{totals['input_tokens']:,} incl. system")
+    summary.add_row(
+        "LLM output",
+        f"{totals['generated_text_tokens']:,} text, "
+        f"{totals['generated_control_tokens']:,} control",
+    )
+    audio_out = totals["generated_audio_tokens"]
+    summary.add_row(
+        "Audio output",
+        "unknown"
+        if audio_out is None
+        else f"{audio_out:,} codec tokens (separate decoder)",
+    )
     window = settings["window"]
     if window == "basic":
         window += f" ({settings['high_tokens']:,} → {settings['low_tokens']:,} tokens)"
@@ -1021,11 +1038,10 @@ def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
             f"{settings['previous_max_tokens']} tokens)"
         )
     summary.add_row("Sliding window", window)
-    per_token = timeline.kv_cache_bytes_per_token
     summary.add_row(
         "Peak cache",
         f"{timeline.peak_tokens:,} tokens, "
-        f"{format_bytes(timeline.peak_tokens * per_token if per_token else None)} "
+        f"{format_bytes(timeline.peak_kv_cache_bytes)} "
         f"({timeline.kv_cache_dtype})",
     )
     summary.add_row("Final cache", f"{timeline.final_tokens:,} tokens")
@@ -1082,14 +1098,25 @@ def render_stream(timeline: Any, *, rows: int = 24) -> RenderableType:
 
     return Group(
         Rule(
-            Text(timeline.model_id + " · duplex streaming", style="bold"), align="left"
+            Text(
+                timeline.model_id
+                + (
+                    " · stream trace"
+                    if settings.get("trace")
+                    else " · duplex streaming"
+                ),
+                style="bold",
+            ),
+            align="left",
         ),
         summary,
         Text(),
         Text("Units", style="bold"),
         table,
         Text(
-            "One unit per second: <unit>, the frame(s), audio and text of that "
+            "One record per second. Codec output is separate from LLM cache positions."
+            if settings.get("trace")
+            else "One unit per second: <unit>, the frame(s), audio and text of that "
             "second, "
             "the generated tokens (<|listen|>, or speech up to the per-unit "
             "cap), and </unit>. Cache is the LLM KV cache length after the "
@@ -1222,11 +1249,22 @@ def render_gpu_memory(estimate: Any, gpu_bytes: int | None = None) -> Renderable
             estimate.activation_bytes,
             f"{estimate.prompt_tokens:,} prompt tokens × "
             f"{estimate.activation_vectors_per_token:g} hidden-size vectors "
-            f"({estimate.activation_confidence})",
+            f"({estimate.activation_confidence})"
+            + (
+                f" + {format_bytes(estimate.activation_overhead_bytes)} overhead"
+                if estimate.activation_overhead_bytes
+                else ""
+            ),
         ),
     )
     for name, value, how in rows:
         table.add_row(name, format_bytes(value), how)
+    if estimate.fixed_state_bytes:
+        table.add_row(
+            "Fixed state",
+            format_bytes(estimate.fixed_state_bytes),
+            "convolution and recurrent tensors",
+        )
     table.add_row(Text("Total", style="bold"), format_bytes(estimate.total_bytes), "")
     if estimate.gpu_margin_bytes:
         table.add_row("GPU margin", format_bytes(estimate.gpu_margin_bytes), "headroom")
@@ -1373,6 +1411,13 @@ def render_fit(report: Any) -> RenderableType:
                     f"{first.amount:,} s, {last.tokens_per_frame:,.0f} at "
                     f"{last.amount:,} s, as the processor bounds the pixels of "
                     "the whole video."
+                )
+            )
+        if result.fixed_state_bytes:
+            notes.append(
+                Text(
+                    f"{result.model_id} fixed state "
+                    f"{format_bytes(result.fixed_state_bytes)}"
                 )
             )
         if result.weights_bytes is not None:
