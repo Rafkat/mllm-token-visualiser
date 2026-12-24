@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from mllm_tokens import Analyzer, Audio, Image, Message, Text, Video
+from mllm_tokens._video import SingleThreadVideoDecode
 
 ASSETS = Path(__file__).resolve().parents[2] / "examples" / "assets"
 
@@ -64,6 +65,36 @@ def test_real_processor_report_is_consistent(model_id, remote_code, media) -> No
     for detail in report.media:
         assert detail.tokens > 0
         assert "probe_error" not in detail.properties
+
+
+def test_cpu_video_thread_count_and_indexed_frames() -> None:
+    import torch
+    from torch.overrides import TorchFunctionMode
+    from torchcodec.decoders import VideoDecoder
+
+    counts = []
+
+    class RecordThreads(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            if (
+                getattr(func, "namespace", None) == "torchcodec_ns"
+                and "num_threads" in kwargs
+            ):
+                counts.append(kwargs["num_threads"])
+            return func(*args, **kwargs)
+
+    path = str(ASSETS / "video_sample.mp4")
+    reference = VideoDecoder(path, num_ffmpeg_threads=1)
+    indices = (
+        torch.linspace(0, reference.metadata.num_frames - 1, 50).round().long().tolist()
+    )
+    expected = reference.get_frames_at(indices=indices).data
+    for requested in (0, 2):
+        with RecordThreads(), SingleThreadVideoDecode():
+            decoder = VideoDecoder(path, num_ffmpeg_threads=requested)
+        assert counts.pop() == 1
+        assert torch.equal(decoder.get_frames_at(indices=indices).data, expected)
 
 
 def test_nemotron_video_layout_matches_model() -> None:
@@ -160,12 +191,20 @@ def test_minicpmo45_slices_large_images_like_model_chat(tmp_path) -> None:
     assert with_video.image_tokens == 64  # max_slice_nums=1 with video
 
 
+def _reference_video_inputs(processor, *args, **kwargs):
+    # These direct calls bypass Analyzer and need the same safe FFmpeg
+    # threading setting. Sampling and tokenisation stay with the processor.
+    with SingleThreadVideoDecode():
+        return processor.apply_chat_template(*args, **kwargs)
+
+
 def test_qwen3_5_counts_like_its_processor() -> None:
     analyzer = Analyzer.from_pretrained("Qwen/Qwen3.5-9B")
     report = analyzer.analyze([Message.user(IMAGE, VIDEO, Text("Describe both."))])
     config = analyzer._adapter.config
 
-    inputs = analyzer._adapter.processor.apply_chat_template(
+    inputs = _reference_video_inputs(
+        analyzer._adapter.processor,
         [
             {
                 "role": "user",
@@ -208,7 +247,8 @@ def test_qwen4_counts_like_its_processor() -> None:
     report = analyzer.analyze([Message.user(IMAGE, VIDEO, Text("Describe both."))])
     processor = analyzer._adapter.processor
     config = analyzer._adapter.config
-    inputs = processor.apply_chat_template(
+    inputs = _reference_video_inputs(
+        processor,
         [
             {
                 "role": "user",
@@ -250,7 +290,8 @@ def test_lfm3_omni_counts_like_its_processor() -> None:
         {"type": "audio", "path": str(AUDIO.path)},
         {"type": "text", "text": "Describe."},
     ]
-    ids = processor.apply_chat_template(
+    ids = _reference_video_inputs(
+        processor,
         [{"role": "user", "content": content}],
         tokenize=True,
         add_generation_prompt=True,
@@ -281,7 +322,8 @@ def test_wemm_video_counts_like_its_processor() -> None:
         {"type": "audio", "path": str(AUDIO.path)},
         {"type": "text", "text": "Describe."},
     ]
-    ids = processor.apply_chat_template(
+    ids = _reference_video_inputs(
+        processor,
         [{"role": "user", "content": content}],
         tokenize=True,
         add_generation_prompt=True,
@@ -614,7 +656,8 @@ def test_omni_frame_experiment_matches_analyzer(tmp_path) -> None:
         # Reproduce the input construction in scripts/frame_count_check.py.
         adapter = analyzer._adapter
         normalized = adapter._normalize_messages(messages)
-        inputs = adapter.processor.apply_chat_template(
+        inputs = _reference_video_inputs(
+            adapter.processor,
             normalized,
             tokenize=True,
             add_generation_prompt=True,

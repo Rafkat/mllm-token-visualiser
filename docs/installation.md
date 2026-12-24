@@ -76,6 +76,12 @@ ffmpeg -version
 
 Recent TorchCodec releases support FFmpeg major versions 4 through 9. The FFmpeg executable being available in `PATH` does not by itself guarantee that the operating-system dynamic loader can locate `libavutil`, `libavcodec`, and the other shared libraries.
 
+During video analysis, the library requests one FFmpeg decoding thread
+for TorchCodec CPU video streams. This prevents inconsistent frames and
+native crashes observed on indexed H.264 reads. The setting is scoped to
+the analysis call and leaves PyTorch's global thread count unchanged.
+We verified this behaviour with TorchCodec 0.16 and 1.0.
+
 For Qwen video processing, TorchCodec can be selected explicitly:
 
 ```bash
