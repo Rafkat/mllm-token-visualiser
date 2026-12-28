@@ -1155,10 +1155,17 @@ def render_live(timeline: Any) -> RenderableType:
     """Summary and per-chunk table of a ``LiveTimeline`` (JoyAI live loop)."""
     requests = timeline.requests
     settings = timeline.settings
-    width, height = settings["sent_frame_size"]
+    size = settings.get("sent_frame_size")
+    frame = f"each frame sent at {size[0]}×{size[1]} =" if size else "each frame:"
+    memory_note = "Memory: summary and long-term memory tokens"
+    if "summary_tokens" in settings and "memory_tokens" in settings:
+        memory_note += (
+            f" ({settings['summary_tokens']:,} per summary, "
+            f"{settings['memory_tokens']:,} per memory block)"
+        )
     lines = [
-        f"{len(requests):,} requests, one per second; each frame sent at "
-        f"{width}×{height} = {timeline.frame_tokens:,} image tokens; system "
+        f"{len(requests):,} requests, one per second; {frame} "
+        f"{timeline.frame_tokens:,} image tokens; system "
         f"prompt {timeline.system_tokens:,} tokens.",
     ]
     if requests:
@@ -1217,9 +1224,7 @@ def render_live(timeline: Any) -> RenderableType:
         Text(
             "First/Last: prompt tokens of the chunk's first and last request. "
             "Computed: prompt tokens not in the prefix cache, summed over the "
-            "chunk. Memory: summary and long-term memory tokens, at the given "
-            f"lengths ({settings['summary_tokens']:,} per summary, "
-            f"{settings['memory_tokens']:,} per memory block).",
+            f"chunk. {memory_note}.",
             style="dim",
         ),
     )

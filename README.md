@@ -1,10 +1,56 @@
 # MLLM Token Visualiser
 
+[![PyPI](https://img.shields.io/pypi/v/mllm-token-visualiser)](https://pypi.org/project/mllm-token-visualiser/)
+[![Python versions](https://img.shields.io/pypi/pyversions/mllm-token-visualiser)](https://pypi.org/project/mllm-token-visualiser/)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/Rafkat/mllm-token-visualiser/blob/main/LICENSE.md)
+
 > Measure how text, images, video, and audio expand into model context—and estimate their memory cost before inference.
 
 `mllm-token-visualiser` is a Python library for analysing tokenised multimodal inputs without loading complete model weights. It exposes one typed, model-independent API while keeping processor-specific behaviour inside adapters.
 
 The library distinguishes user text, modality positions, chat-template overhead, and padding instead of treating every special token as removable noise.
+
+## Try a stream report without a model
+
+After [installation](#installation), run these commands from the repository root.
+The bundled trace contains three seconds of example counts. Replay needs no model download.
+
+```bash
+mllm-tokens stream-trace examples/assets/stream-trace.json
+mllm-tokens stream-trace examples/assets/stream-trace.json -o report.html
+```
+
+![Terminal showing the input, output and cache totals for the sample trace](docs/images/terminal.png)
+
+<details>
+<summary>Open the HTML report preview</summary>
+
+![HTML view of the same trace, including cache eviction and the token breakdown](docs/images/report.png)
+
+</details>
+
+## How much video fits?
+
+At a budget of **11,791 tokens**, 17 seconds exceeded the limit but 18 seconds fit.
+The processor can shrink each frame as the clip gets longer. Use
+[`fit --descending` or `plan-video`](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/fit.md)
+when a longer clip might fit again.
+
+![17, 18 and 19 seconds use 12,054, 11,791 and 12,085 tokens. A second chart illustrates trade-offs between duration and pixels per frame.](docs/images/video.png)
+
+Left: Qwen3-VL-2B-Instruct, 1280×720 source at 4 fps, Transformers 5.26.0.
+Right: illustrative choices at a fixed effective 2 fps. On the Pareto frontier,
+keeping more pixels per frame means accepting a shorter clip. The planner also
+compares effective frame rates when they vary.
+
+## How close are GPU estimates?
+
+![Historical estimate minus measured peak allocation across five models, from −0.03 to +0.16 GiB](docs/images/gpu.png)
+
+These are [historical calibration ranges](https://github.com/Rafkat/mllm-token-visualiser/blob/main/docs/kv-cache.md)
+on completed RTX 4070 video runs (BF16, batch 1), before the separate fixed-state term.
+Negative values mean the estimate was too low. This is not a held-out benchmark;
+leave a GPU margin for your workload.
 
 ## Features
 
