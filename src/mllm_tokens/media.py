@@ -62,7 +62,8 @@ def _probe_video(path: Path) -> dict[str, Any]:
             "height": stream.codec_context.height,
             "source_fps": round(float(rate), 3) if rate else None,
             "source_frames": int(stream.frames) or None,
-            "duration_seconds": round(duration, 3) if duration else None,
+            # Live requests use ceil(duration); even sub-ms fractions matter.
+            "duration_seconds": duration,
         }
 
     return properties

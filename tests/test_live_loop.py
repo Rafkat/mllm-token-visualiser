@@ -256,3 +256,38 @@ def test_cli_live_command(monkeypatch) -> None:
     assert runner.invoke(app, ["live"]).exit_code != 0
     invalid = runner.invoke(app, ["live", "--seconds", "5", "--text", "inf:hello"])
     assert invalid.exit_code == 2 and "invalid text" in invalid.output
+
+
+@pytest.mark.parametrize("ticks", [2499, 2500, 2501])
+def test_video_and_explicit_duration_agree(tmp_path, ticks) -> None:
+    from fractions import Fraction
+
+    import av
+
+    path = tmp_path / "boundary.mp4"
+    with av.open(str(path), "w") as container:
+        stream = container.add_stream("mpeg4", rate=Fraction(2500, ticks))
+        stream.width = stream.height = 32
+        frame = av.VideoFrame(32, 32, "yuv420p")
+        for packet in stream.encode(frame) + stream.encode(None):
+            container.mux(packet)
+
+    video = live_timeline(FakeAnalyzer(), media=path)
+    explicit = live_timeline(FakeAnalyzer(), seconds=ticks / 2500, frame_size=(32, 32))
+    assert len(video.requests) == len(explicit.requests) == (2 if ticks > 2500 else 1)
+
+
+@pytest.mark.parametrize("seconds", [0, 2])
+def test_show_without_simulation_settings(seconds) -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    requests = tuple(simulate_live(PIECES, seconds)) if seconds else ()
+    timeline = LiveTimeline("example", PIECES.system, PIECES.frame, requests)
+    output = StringIO()
+    timeline.show(console=Console(file=output, width=120))
+    rendered = output.getvalue()
+    assert f"{seconds} requests" in rendered
+    assert "252 image tokens" in rendered
+    assert "per summary" not in rendered
